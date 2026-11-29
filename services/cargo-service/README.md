@@ -47,6 +47,10 @@ docker build -t cargo-service .
 | `Carrier__Fake__FailMode`, `Carrier__Fake__FailTimes` | Açılıştaki hata planı: `None`, `TimeoutBeforeCreate`, `TimeoutAfterCreate`, `Permanent`; kaç gönderi açma çağrısına uygulanacağı. |
 | `Carrier__Fake__TestEndpointsEnabled` | Varsayılan `false`. `true` ve `InternalApiToken` doluysa (ve Provider=Fake) test uçları açılır. Production ortamında (`ASPNETCORE_ENVIRONMENT=Production`) `true` verilirse servis açılış doğrulamasında durur. |
 | `InternalApiToken` | İç uçların sırrı (`X-Internal-Token`). Boşsa test uçları hiç eşlenmez. Loglanmaz. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP alıcısının taban adresi (compose: `http://lgtm:4318`). Boşsa izleme dışa aktarımı hiç kurulmaz (testler ve yerel çalıştırma). Doluysa izler, ölçümler ve loglar bu adrese gider. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` (SDK varsayılanı) ya da `http/protobuf` (compose; adrese `/v1/traces`, `/v1/metrics`, `/v1/logs` eklenir). |
+| `OTEL_SERVICE_NAME` | Varsayılan `cargo-service`: izlerde/ölçümlerde/loglarda servis adı. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Ölçümlerin gönderilme aralığı (ms; SDK varsayılanı 60000, compose 15000). Diğer standart `OTEL_*` ayarları da OpenTelemetry SDK'sı tarafından okunur. |
 
 Port: `8082` (`ASPNETCORE_HTTP_PORTS`).
 
@@ -143,7 +147,26 @@ Birden fazla servis kopyası aynı anda çalışabilir (satır kilitleri ve koş
 
 - `cargo_shipments_uncertain` (gözlemlenebilir gösterge, birim `{shipment}`): 30 dakikadan uzun süredir
   sonucu belirsiz (SENDING) gönderi sayısı; uzlaştırıcının her turunda güncellenir, sıfırdan büyükse uyarı
-  loglanır. Dışarı aktarım (OpenTelemetry/OTLP) henüz kurulu değil.
+  loglanır.
+
+### İzleme (OpenTelemetry/OTLP)
+
+`OTEL_EXPORTER_OTLP_ENDPOINT` doluysa (bkz. Yapılandırma) şunlar OTLP ile dışarı aktarılır; yerelde
+compose'daki `lgtm` (Grafana: Tempo, Prometheus/Mimir, Loki):
+
+- İzler: ASP.NET Core istekleri (sağlık uçları `/health/*` hariç; Docker yoklamaları iz üretmez),
+  HttpClient çağrıları (şu an yok; gerçek firma bağlantısı için) ve Npgsql komutları (Npgsql'in kendi
+  `Npgsql` kaynağı). Npgsql span'lerinden SQL metni (`db.query.text`) silinir; parametre değerleri zaten
+  span'e konmaz. Hatayla biten Npgsql span'leri hiç gönderilmez: Postgres hata metni ve istisna değer taşıyabilir
+  (alıcı adı, telefon, adres). Hata çağıranda yine yalnızca tip ve SqlState ile loglanır.
+- Ölçümler: `CargoService` Meter'ı (adlar değişmez, ör. `cargo_shipments_uncertain`), `Npgsql` Meter'ı
+  (bağlantı havuzu, komut süresi), ASP.NET Core/HttpClient ve .NET çalışma zamanı ölçümleri.
+- Loglar: konsola yazılan satırların aynısı (aynı seviye filtreleri); bunun için yeni log eklenmez.
+  Log kuralları (alıcı bilgisi ve token loglanmaz) OTLP'ye giden loglar için de geçerlidir.
+  Not: istisnayla yazılan loglar (ör. ASP.NET Core'un işlenmemiş istek istisnası, çöken arka plan işi)
+  OTLP'ye `exception.type`, `exception.message` ve `exception.stacktrace` alanlarıyla gider; konsoldaki
+  istisna metninin aynısıdır. Servisin kendi logları istisna nesnesini loga vermez (yalnızca tipini, DB
+  hatasında SqlState'ini yazar).
 
 ## Sahte kargo firması test uçları
 

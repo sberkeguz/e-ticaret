@@ -1,6 +1,7 @@
 using CargoService.Configuration;
 using CargoService.Data;
 using CargoService.Messaging;
+using CargoService.Observability;
 using CargoService.Shipping;
 using CargoService.Carriers;
 using CargoService.Carriers.Fake;
@@ -34,8 +35,11 @@ builder.Services.AddHostedService(services => services.GetRequiredService<Shipme
 // Gönderi işleri: firmada açma (intake sinyaliyle uyanır), takılı/belirsiz kayıtları uzlaştırma, takip
 // sorgusu ve günlük temizlik. Hepsi tekil kaydedilir ki testler RunOnceAsync çağırabilsin; arka plan
 // döngüleri Workers:Enabled=false iken çalışmaz. Metrikler (cargo_shipments_uncertain) IMeterFactory ile
-// "CargoService" Meter'ında yayınlanır; dışarı aktarım (OTLP) henüz kurulu değil.
+// "CargoService" Meter'ında yayınlanır.
 builder.Services.AddMetrics();
+
+// İzler, ölçümler ve loglar OTLP ile dışarı aktarılır; OTEL_EXPORTER_OTLP_ENDPOINT boşsa hiç kurulmaz.
+Telemetry.Register(builder.Services, builder.Configuration);
 builder.Services.AddSingleton<ShipmentSignal>();
 builder.Services.AddSingleton<ShipmentOutcomes>();
 builder.Services.AddSingleton<ShipmentWorker>();

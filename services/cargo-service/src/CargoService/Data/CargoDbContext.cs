@@ -28,12 +28,22 @@ public sealed class CargoDbContext(DbContextOptions<CargoDbContext> options) : D
     /// EF Core'un istisnayı olduğu gibi logladığı hata olayları kapatılır (<see cref="DataBearingErrorEvents"/>):
     /// istisnanın ToString'i PostgresException.Where/Detail alanlarında satır verisini (alıcı adı, telefon,
     /// adres) taşıyabilir. İstisna yine fırlatılır; çağıran yalnızca tipini ve SqlState'ini loglar.
+    /// Npgsql izlerinden (OpenTelemetry) SQL metni (<c>db.query.text</c>) çıkarılır; parametre değerleri
+    /// Npgsql tarafından zaten span'e konmaz. Span adı Npgsql varsayılanıdır (veritabanı adı).
     /// </summary>
     public static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
-            .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable(MigrationsHistoryTable, Schema))
+            .UseNpgsql(connectionString, npgsql => npgsql
+                .MigrationsHistoryTable(MigrationsHistoryTable, Schema)
+                .ConfigureDataSource(dataSource => dataSource.ConfigureTracing(tracing => tracing
+                    .ConfigureCommandEnrichmentCallback((activity, _) => RemoveQueryText(activity))
+                    .ConfigureBatchEnrichmentCallback((activity, _) => RemoveQueryText(activity))
+                    .ConfigureCopyOperationEnrichmentCallback((activity, _) => RemoveQueryText(activity)))))
             .UseSnakeCaseNamingConvention()
             .ConfigureWarnings(warnings => warnings.Ignore(DataBearingErrorEvents));
+
+    /// <summary>Npgsql span'inden SQL metni etiketini siler (null değer etiketi kaldırır).</summary>
+    private static void RemoveQueryText(System.Diagnostics.Activity activity) => activity.SetTag("db.query.text", null);
 
     /// <summary>İstisnayla birlikte loglanan ve bu yüzden satır verisi sızdırabilen EF Core hata olayları.</summary>
     public static readonly EventId[] DataBearingErrorEvents =

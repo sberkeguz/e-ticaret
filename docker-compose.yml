@@ -150,6 +150,11 @@
         Carrier__Fake__TestEndpointsEnabled: "true"
         # Yalnız bu servisin sırrı (iyzico ile ortak INTERNAL_API_TOKEN'dan ayrı). Backend bu servisi HTTP ile çağırmaz.
         InternalApiToken: ${CARGO_INTERNAL_TOKEN:?CARGO_INTERNAL_TOKEN .env dosyasinda tanimli olmali}
+        # İzleme: izler, ölçümler ve loglar Grafana'ya (lgtm) gider. Endpoint boşsa aktarım kapalıdır.
+        OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+        OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+        OTEL_SERVICE_NAME: cargo-service
+        OTEL_METRIC_EXPORT_INTERVAL: "15000"
       ports:
         # Yalnızca bu bilgisayardan erişilir (yerel geliştirme, sahte firma test uçları).
         - "127.0.0.1:8082:8082"
