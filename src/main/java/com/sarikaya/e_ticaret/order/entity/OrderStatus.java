@@ -15,8 +15,14 @@ public enum OrderStatus {
     CANCELLED,
     PAYMENT_EXPIRED;
 
-    /** Admin'in elle seçebileceği durumlar. */
-    public static final Set<OrderStatus> ADMIN_SELECTABLE = Set.of(PREPARING, SHIPPED, DELIVERED, CANCELLED);
+    /**
+     * Admin'in elle seçebileceği durumlar. SHIPPED ve DELIVERED burada değildir: onları yalnız kargo
+     * olayları yazar (bkz. SET_BY_CARGO).
+     */
+    public static final Set<OrderStatus> ADMIN_SELECTABLE = Set.of(PREPARING, CANCELLED);
+
+    /** Yalnız kargo firmasından gelen olaylarla yazılan durumlar; admin elle seçemez. */
+    public static final Set<OrderStatus> SET_BY_CARGO = Set.of(SHIPPED, DELIVERED);
 
     /** Gerçekleşmiş satış sayılan durumlar. */
     public static final Set<OrderStatus> SOLD = Set.of(PREPARING, SHIPPED, DELIVERED);

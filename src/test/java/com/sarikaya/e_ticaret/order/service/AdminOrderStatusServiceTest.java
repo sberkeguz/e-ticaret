@@ -8,6 +8,7 @@ import com.sarikaya.e_ticaret.order.repository.OrderRepository;
 import com.sarikaya.e_ticaret.payment.entity.Payment;
 import com.sarikaya.e_ticaret.payment.repository.PaymentRepository;
 import com.sarikaya.e_ticaret.payment.service.PaymentService;
+import com.sarikaya.e_ticaret.shipment.exception.ConflictException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -63,31 +64,81 @@ class AdminOrderStatusServiceTest {
     }
 
     @Test
-    void unpaidOrderCannotBeShipped() {
+    void unpaidOrderCannotBePrepared() {
+        order.setStatus(OrderStatus.PAYMENT_PENDING);
         when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.of(payment(PaymentStatus.PENDING)));
 
-        assertThrows(BadRequestException.class, () -> service.changeStatus(10L, "SHIPPED", "1.2.3.4"));
+        assertThrows(BadRequestException.class, () -> service.changeStatus(10L, "PREPARING", "1.2.3.4"));
 
         verify(orderService, never()).updateStatus(any(), any());
     }
 
     @Test
-    void paidOrderCanBeShipped() {
+    void paidOrderCanBePrepared() {
+        order.setStatus(OrderStatus.PAYMENT_REVIEW);
         when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.of(payment(PaymentStatus.PAID)));
 
-        service.changeStatus(10L, "SHIPPED", "1.2.3.4");
+        service.changeStatus(10L, "PREPARING", "1.2.3.4");
 
-        verify(orderService).updateStatus(10L, OrderStatus.SHIPPED);
+        verify(orderService).updateStatus(10L, OrderStatus.PREPARING);
         verify(paymentService, never()).cancelByAdmin(any(), anyString());
     }
 
     @Test
-    void orderWithoutPaymentRecordCanBeShipped() {
+    void orderWithoutPaymentRecordCanBePreparedIfAlreadySold() {
         when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.empty());
+
+        service.changeStatus(10L, "PREPARING", "1.2.3.4");
+
+        verify(orderService).updateStatus(10L, OrderStatus.PREPARING);
+    }
+
+    @Test
+    void shippedAndDeliveredAreNeverSetByHand() {
+        when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.of(payment(PaymentStatus.PAID)));
+
+        for (String target : new String[]{"SHIPPED", "DELIVERED"}) {
+            ConflictException error = assertThrows(ConflictException.class,
+                    () -> service.changeStatus(10L, target, "1.2.3.4"));
+            assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+        }
+
+        verify(orderService, never()).updateStatus(any(), any());
+        verify(paymentService, never()).cancelByAdmin(any(), anyString());
+    }
+
+    @Test
+    void paidCargoStatusOrderCannotBeMovedBackToPreparing() {
+        order.setStatus(OrderStatus.SHIPPED);
+        when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.of(payment(PaymentStatus.PAID)));
+
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> service.changeStatus(10L, "PREPARING", "1.2.3.4"));
+
+        assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+        verify(orderService, never()).updateStatus(any(), any());
+        verify(paymentService, never()).cancelByAdmin(any(), anyString());
+    }
+
+    @Test
+    void unpaidOrderMessageMentionsOnlyPreparing() {
+        order.setStatus(OrderStatus.PAYMENT_PENDING);
+        when(paymentRepository.findByOrderIdForUpdate(10L)).thenReturn(Optional.of(payment(PaymentStatus.PENDING)));
+
+        BadRequestException error = assertThrows(BadRequestException.class,
+                () -> service.changeStatus(10L, "PREPARING", "1.2.3.4"));
+
+        assertEquals("Ödemesi alınmamış sipariş hazırlanamaz.", error.getMessage());
+    }
+
+    @Test
+    void sameCargoStatusIsANoOp() {
+        order.setStatus(OrderStatus.SHIPPED);
 
         service.changeStatus(10L, "SHIPPED", "1.2.3.4");
 
-        verify(orderService).updateStatus(10L, OrderStatus.SHIPPED);
+        verify(orderService).findOne(10L);
+        verify(orderService, never()).updateStatus(any(), any());
     }
 
     @Test

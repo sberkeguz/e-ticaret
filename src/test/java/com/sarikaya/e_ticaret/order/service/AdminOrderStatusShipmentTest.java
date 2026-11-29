@@ -29,7 +29,8 @@ import static org.mockito.Mockito.verify;
 
 /**
  * S6 / K-A7: kargoda (FAILED dışı gönderisi olan) siparişin durumu elle değiştirilemez; aynı duruma
- * "değişiklik" yok sayılır. Gönderi FAILED ise (koli hiç çıkmadı) iptal serbest, SHIPPED/DELIVERED yasak.
+ * "değişiklik" yok sayılır. Gönderi FAILED ise (koli hiç çıkmadı) iptal serbest. SHIPPED/DELIVERED gönderi
+ * olsun olmasın elle seçilemez (409 STATUS_SET_BY_CARGO).
  */
 @IntegrationTest
 class AdminOrderStatusShipmentTest {
@@ -68,7 +69,10 @@ class AdminOrderStatusShipmentTest {
                 }
                 ConflictException error = assertThrows(ConflictException.class,
                         () -> service.changeStatus(order.getId(), target, "1.2.3.4"), active + " → " + target);
-                assertEquals("ORDER_HAS_SHIPMENT", error.getCode());
+                // SHIPPED/DELIVERED hiçbir siparişte elle seçilemez (gönderiden bağımsız kural, önce uygulanır).
+                String expected = OrderStatus.SET_BY_CARGO.contains(OrderStatus.valueOf(target))
+                        ? "STATUS_SET_BY_CARGO" : "ORDER_HAS_SHIPMENT";
+                assertEquals(expected, error.getCode(), active + " → " + target);
             }
             assertEquals(orderStatus, orders.findById(order.getId()).orElseThrow().getStatus());
         }
@@ -84,13 +88,22 @@ class AdminOrderStatusShipmentTest {
     }
 
     @Test
+    void sameCargoStatusIsANoOpWithShipment() {
+        Order order = paidOrder(OrderStatus.SHIPPED);
+        data.shipment(order, ShipmentStatus.IN_TRANSIT, 1);
+
+        assertEquals(OrderStatus.SHIPPED, service.changeStatus(order.getId(), "SHIPPED", "1.2.3.4").status());
+        assertEquals(OrderStatus.SHIPPED, orders.findById(order.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
     void failedShipmentAllowsCancelButNotManualShipping() {
         Order order = paidOrder(OrderStatus.PREPARING);
         data.shipment(order, ShipmentStatus.FAILED, 2);
 
-        assertEquals("ORDER_HAS_SHIPMENT", assertThrows(ConflictException.class,
+        assertEquals("STATUS_SET_BY_CARGO", assertThrows(ConflictException.class,
                 () -> service.changeStatus(order.getId(), "SHIPPED", "1.2.3.4")).getCode());
-        assertEquals("ORDER_HAS_SHIPMENT", assertThrows(ConflictException.class,
+        assertEquals("STATUS_SET_BY_CARGO", assertThrows(ConflictException.class,
                 () -> service.changeStatus(order.getId(), "DELIVERED", "1.2.3.4")).getCode());
 
         assertEquals(OrderStatus.CANCELLED, service.changeStatus(order.getId(), "CANCELLED", "1.2.3.4").status());
@@ -98,10 +111,48 @@ class AdminOrderStatusShipmentTest {
     }
 
     @Test
-    void orderWithoutShipmentKeepsCurrentBehaviour() {
+    void manualShippingIsRejectedEvenWithoutShipment() {
         Order order = paidOrder(OrderStatus.PREPARING);
 
-        assertEquals(OrderStatus.SHIPPED, service.changeStatus(order.getId(), "SHIPPED", "1.2.3.4").status());
+        for (String target : new String[]{"SHIPPED", "DELIVERED"}) {
+            ConflictException error = assertThrows(ConflictException.class,
+                    () -> service.changeStatus(order.getId(), target, "1.2.3.4"), target);
+            assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+            assertEquals("Kargo durumları yalnız kargo firmasından güncellenir.", error.getMessage());
+        }
+        assertEquals(OrderStatus.PREPARING, orders.findById(order.getId()).orElseThrow().getStatus());
+    }
+
+    /** Kargo kaydı olmayan eski SHIPPED/DELIVERED sipariş elle PREPARING'e geri alınamaz (ardından iptal + iade açılırdı). */
+    @Test
+    void legacyCargoStatusWithoutShipmentCannotBeMovedBackToPreparing() {
+        for (OrderStatus current : new OrderStatus[]{OrderStatus.SHIPPED, OrderStatus.DELIVERED}) {
+            Order order = paidOrder(current);
+
+            ConflictException error = assertThrows(ConflictException.class,
+                    () -> service.changeStatus(order.getId(), "PREPARING", "1.2.3.4"), current.name());
+
+            assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+            assertEquals(current, orders.findById(order.getId()).orElseThrow().getStatus());
+            assertEquals(PaymentStatus.PAID, payments.findByOrder_Id(order.getId()).orElseThrow().getStatus());
+        }
+        verify(iyzicoService, never()).refund(any(), anyString());
+    }
+
+    /** Aynı kural ödeme kaydı olmayan (SOLD istisnasıyla ilerleyen) eski sipariş için de geçerli. */
+    @Test
+    void legacyCargoStatusWithoutPaymentRecordCannotBeMovedBackToPreparing() {
+        for (OrderStatus current : new OrderStatus[]{OrderStatus.SHIPPED, OrderStatus.DELIVERED}) {
+            Order order = data.order(data.user(Role.USER), current, false);
+
+            ConflictException error = assertThrows(ConflictException.class,
+                    () -> service.changeStatus(order.getId(), "PREPARING", "1.2.3.4"), current.name());
+
+            assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+            assertEquals(current, orders.findById(order.getId()).orElseThrow().getStatus());
+        }
+        verify(iyzicoService, never()).refund(any(), anyString());
+        verify(iyzicoService, never()).refundLegacy(any(), any(), anyString(), any());
     }
 
     private Order paidOrder(OrderStatus status) {

@@ -37,7 +37,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * İki admin aynı ödenmiş siparişe aynı anda farklı durum veriyor: biri iptal (para iadesi), biri
- * "Kargoya verildi". İkisi birden başarılı olamaz; aksi hâlde para iade edilmişken mal kargoya çıkar.
+ * "Hazırlanıyor" ("Kargoya verildi" artık elle seçilemez, yalnız kargo olayından gelir). İkisi birden
+ * başarılı olamaz; ikinci istek iptalin bitmesini bekler ve iptal edilmiş siparişi görüp reddedilir.
  * Gerçek veritabanıyla (TestContainers) ödeme → sipariş satır kilidi sırası sınanır.
  */
 @IntegrationTest
@@ -84,31 +85,32 @@ class AdminOrderStatusConcurrencyTest {
     }
 
     @Test
-    void cancelAndShipAtTheSameTimeCannotBothSucceed() throws Exception {
+    void cancelAndPrepareAtTheSameTimeCannotBothSucceed() throws Exception {
         CountDownLatch refundStarted = new CountDownLatch(1);
-        CountDownLatch shipFinished = new CountDownLatch(1);
+        CountDownLatch prepareFinished = new CountDownLatch(1);
         when(iyzicoService.refund(any(), anyString())).thenAnswer(invocation -> {
             refundStarted.countDown();
-            // Kilit yoksa "kargoya ver" isteği bu arada biter; kilit varsa bekler ve süre dolar.
-            shipFinished.await(2, TimeUnit.SECONDS);
+            // Kilit yoksa "hazırlanıyor" isteği bu arada başarıyla biter; kilit varsa bekler ve süre dolar.
+            prepareFinished.await(2, TimeUnit.SECONDS);
             return null;
         });
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             var cancel = executor.submit(() -> service.changeStatus(order.getId(), "CANCELLED", "1.2.3.4"));
             assertTrue(refundStarted.await(10, TimeUnit.SECONDS));
-            var ship = executor.submit(() -> {
+            var prepare = executor.submit(() -> {
                 try {
-                    return service.changeStatus(order.getId(), "SHIPPED", "1.2.3.4");
+                    return service.changeStatus(order.getId(), "PREPARING", "1.2.3.4");
                 } finally {
-                    shipFinished.countDown();
+                    prepareFinished.countDown();
                 }
             });
 
             cancel.get(15, TimeUnit.SECONDS);
-            ExecutionException error = assertThrows(ExecutionException.class, () -> ship.get(15, TimeUnit.SECONDS),
-                    "iptal sürerken gelen 'kargoya ver' isteği, iptal bitince reddedilmeli");
+            ExecutionException error = assertThrows(ExecutionException.class, () -> prepare.get(15, TimeUnit.SECONDS),
+                    "iptal sürerken gelen 'hazırlanıyor' isteği, iptal bitince reddedilmeli");
             assertInstanceOf(BadRequestException.class, error.getCause());
+            assertEquals("İptal edilen sipariş yeniden açılamaz.", error.getCause().getMessage());
         }
 
         verify(iyzicoService, times(1)).refund(any(), anyString());

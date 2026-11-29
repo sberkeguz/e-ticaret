@@ -37,7 +37,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * QA 2. tur: önce "Kargoya verildi" (işlemi henüz commit edilmemiş, kilitleri tutuyor), aynı anda
+ * QA 2. tur: önce "Kargoya verildi" (kargo olayı gibi doğrudan yazılır; işlemi henüz commit edilmemiş,
+ * kilitleri tutuyor), aynı anda
  * "İptal". İptal, kargo işlemi bitene kadar beklemeli ve bitince SHIPPED'ı görüp reddedilmeli:
  * iade ve stok iadesi çağrılmamalı. Gerçek veritabanı, iki iş parçacığı. Ödeme kaydı olan ve olmayan
  * (eski) sipariş; ikincisinde ödeme kilidi boş geçer, yalnız sipariş kilidi sıralar (deadlock beklenmez).
@@ -111,7 +112,12 @@ class AdminOrderStatusShipThenCancelRaceQaTest {
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             var ship = executor.submit(() -> tx.executeWithoutResult(status -> {
-                service.changeStatus(order.getId(), "SHIPPED", "1.2.3.4"); // aynı işleme katılır, kilitler tutulur
+                // SHIPPED artık elle seçilemez (409 STATUS_SET_BY_CARGO); kargo olayının yaptığı gibi
+                // ödeme → sipariş satırlarını kilitleyip durumu doğrudan yazıyoruz. Kilitler commit'e kadar tutulur.
+                payments.findByOrderIdForUpdate(order.getId());
+                Order locked = orders.findByIdForUpdate(order.getId()).orElseThrow();
+                locked.setStatus(OrderStatus.SHIPPED);
+                orders.saveAndFlush(locked);
                 shippedButNotCommitted.countDown();
                 try {
                     assertTrue(commitShip.await(15, TimeUnit.SECONDS));

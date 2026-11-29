@@ -144,6 +144,20 @@ class AdminOrdersShipmentApiTest {
                 .andExpect(jsonPath("$.shipment").isEmpty());
     }
 
+    @Test
+    void manualShippedOverApiIsConflictAndOrderStaysPreparing() throws Exception {
+        User customer = data.user(Role.USER);
+        Order ready = data.order(customer, OrderStatus.PREPARING);
+        data.payment(ready, PaymentStatus.PAID);
+
+        mvc.perform(patch("/api/admin/orders/" + ready.getId() + "/status").with(user(admin))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"SHIPPED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STATUS_SET_BY_CARGO"))
+                .andExpect(jsonPath("$.message").value("Kargo durumları yalnız kargo firmasından güncellenir."));
+        assertEquals(OrderStatus.PREPARING, orders.findById(ready.getId()).orElseThrow().getStatus());
+    }
+
     private static JsonNode byId(JsonNode list, long id) {
         for (JsonNode order : list) {
             if (order.get("id").asLong() == id) {

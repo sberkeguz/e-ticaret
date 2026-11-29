@@ -6,12 +6,14 @@ import com.sarikaya.e_ticaret.order.entity.OrderStatus;
 import com.sarikaya.e_ticaret.order.repository.OrderRepository;
 import com.sarikaya.e_ticaret.payment.repository.PaymentRepository;
 import com.sarikaya.e_ticaret.payment.service.PaymentService;
+import com.sarikaya.e_ticaret.shipment.exception.ConflictException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -38,10 +40,8 @@ class AdminOrderStatusWithoutPaymentTest {
     @ParameterizedTest(name = "{0} -> {1} reddedilmeli")
     @CsvSource({
             "PAYMENT_PENDING, PREPARING",
-            "PAYMENT_PENDING, SHIPPED",
             "PAYMENT_REVIEW,  PREPARING",
             "PAYMENT_EXPIRED, PREPARING",
-            "PAYMENT_EXPIRED, DELIVERED",
     })
     void unpaidOrderWithoutPaymentRecordCannotBecomeSold(OrderStatus current, String requested) {
         givenOrderWithoutPayment(current);
@@ -51,15 +51,45 @@ class AdminOrderStatusWithoutPaymentTest {
         verify(orderService, never()).updateStatus(any(), any());
     }
 
-    /** Yeşil koruma: eski POST ucuyla açılmış (ödeme kaydı yok, zaten satılmış) siparişler ilerleyebilmeli. */
-    @ParameterizedTest(name = "eski {0} siparişi ilerleyebilir")
-    @EnumSource(value = OrderStatus.class, names = {"PREPARING", "SHIPPED"})
-    void legacySoldOrderWithoutPaymentRecordCanStillMoveOn(OrderStatus current) {
+    /** SHIPPED/DELIVERED'a elle geçiş ödeme durumuna bakılmadan 409 STATUS_SET_BY_CARGO ile reddedilir. */
+    @ParameterizedTest(name = "{0} -> {1} kargo kuralıyla reddedilmeli")
+    @CsvSource({
+            "PAYMENT_PENDING, SHIPPED",
+            "PAYMENT_EXPIRED, DELIVERED",
+            "PREPARING,       SHIPPED",
+            "SHIPPED,         DELIVERED",
+    })
+    void cargoStatusesCannotBeSetByHandWithoutPaymentRecord(OrderStatus current, String requested) {
         givenOrderWithoutPayment(current);
 
-        service.changeStatus(10L, "DELIVERED", "1.2.3.4");
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> service.changeStatus(10L, requested, "1.2.3.4"));
 
-        verify(orderService).updateStatus(10L, OrderStatus.DELIVERED);
+        assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+        verify(orderService, never()).updateStatus(any(), any());
+    }
+
+    /** Kargodan gelmiş (SHIPPED/DELIVERED) eski sipariş SOLD istisnasıyla PREPARING'e geri alınamaz. */
+    @ParameterizedTest(name = "eski {0} siparişi PREPARING'e geri alınamaz")
+    @CsvSource({"SHIPPED", "DELIVERED"})
+    void legacyCargoStatusCannotBeMovedBackToPreparing(OrderStatus current) {
+        givenOrderWithoutPayment(current);
+
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> service.changeStatus(10L, "PREPARING", "1.2.3.4"));
+
+        assertEquals("STATUS_SET_BY_CARGO", error.getCode());
+        verify(orderService, never()).updateStatus(any(), any());
+    }
+
+    /** Yeşil koruma: eski POST ucuyla açılmış (ödeme kaydı yok, zaten satılmış) sipariş PREPARING seçilebilir. */
+    @Test
+    void legacySoldOrderWithoutPaymentRecordCanStillBePrepared() {
+        givenOrderWithoutPayment(OrderStatus.PREPARING);
+
+        service.changeStatus(10L, "PREPARING", "1.2.3.4");
+
+        verify(orderService).updateStatus(10L, OrderStatus.PREPARING);
     }
 
     private void givenOrderWithoutPayment(OrderStatus status) {
