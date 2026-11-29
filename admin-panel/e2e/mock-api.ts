@@ -39,8 +39,11 @@ export interface MockState {
     shipmentRequests: { path: string; body: unknown }[];
     /** Sıradaki kargo isteklerinin cevapları; boşsa istek başarılı sayılır ve gönderi REQUESTED olur. */
     shipmentAnswers: ShipmentAnswer[];
-    /** Sıradaki PATCH .../status cevapları; boşsa durum değişir ve sipariş döner. */
-    statusPatchAnswers: MockAnswer[];
+    /**
+     * Sıradaki PATCH .../status cevapları (hazır ya da test serbest bırakana kadar bekleyen);
+     * boşsa durum değişir ve sipariş döner.
+     */
+    statusPatchAnswers: (MockAnswer | { gate: Promise<MockAnswer> })[];
     /** Gelen durum değiştirme istekleri. */
     statusPatches: { id: number; status: OrderStatus }[];
     unknown: string[];
@@ -234,6 +237,7 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
             const id = Number(match[1]);
             state.statusPatches.push({ id, status: body.status });
             const planned = state.statusPatchAnswers.shift();
+            if (planned && "gate" in planned) return answer(route, await planned.gate);
             if (planned) return answer(route, planned);
             state.adminOrders = state.adminOrders.map((item) => (item.id === id ? { ...item, status: body.status } : item));
             return json(route, state.adminOrders.find((item) => item.id === id));

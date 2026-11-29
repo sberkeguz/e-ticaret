@@ -295,13 +295,13 @@ test("QA-A3 gezinme: istek sürerken sayfadan çıkıp dönünce aynı sipariş 
 test("QA-C5 admin: gönderisiz siparişte iptal onayı reddedilirse istek gitmez; kabul edilirse iptal olur ve Kargoya ver kaybolur", async ({ page }) => {
     const { state, errors } = await openAdminOrders(page, [shippable(1)]);
 
-    page.once("dialog", (prompt) => { void prompt.dismiss(); });
     await statusSelect(page, 1).selectOption("CANCELLED");
+    await dialog(page).getByRole("button", { name: "Vazgeç" }).click();
     await expect(statusSelect(page, 1)).toHaveValue("PREPARING");
     expect(state.statusPatches).toEqual([]);
 
-    page.once("dialog", (prompt) => { void prompt.accept(); });
     await statusSelect(page, 1).selectOption("CANCELLED");
+    await dialog(page).getByRole("button", { name: "Evet, iptal et" }).click();
     await expect(statusSelect(page, 1)).toHaveValue("CANCELLED");
     await expect(statusSelect(page, 1)).toBeDisabled();
     await expect(shipButton(page, 1)).toHaveCount(0);
@@ -316,8 +316,8 @@ test("QA-C5 admin: FAILED gönderili sipariş iptal edilebilir; ödeme bekleyen 
         adminOrder(2, { status: "PAYMENT_PENDING" }),
     ]);
 
-    page.once("dialog", (prompt) => { void prompt.accept(); });
     await statusSelect(page, 1).selectOption("CANCELLED");
+    await dialog(page).getByRole("button", { name: "Evet, iptal et" }).click();
     await expect(statusSelect(page, 1)).toHaveValue("CANCELLED");
     await statusSelect(page, 2).selectOption("PREPARING");
     await expect(statusSelect(page, 2)).toHaveValue("PREPARING");

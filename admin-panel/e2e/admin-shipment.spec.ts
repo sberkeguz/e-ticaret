@@ -232,9 +232,8 @@ test("A8: PATCH 409 ORDER_HAS_SHIPMENT bantta görünür, kutu eski değerine d�
     const { state, errors } = await openAdminOrders(page, [adminOrder(1)], {
         statusPatchAnswers: [{ status: 409, body: { status: 409, code: "ORDER_HAS_SHIPMENT", message: "Bu siparişin kargo kaydı var, durum kargo firmasından güncellenir." } }],
     });
-    page.once("dialog", (confirm) => { void confirm.accept(); }); // iptal onayı
-
     await statusSelect(page, 1).selectOption("CANCELLED");
+    await dialog(page).getByRole("button", { name: "Evet, iptal et" }).click(); // iptal onayı
 
     await expect(banner(page)).toHaveText("#1: Bu siparişin kargo kaydı var, durum kargo firmasından güncellenir.");
     await expect(statusSelect(page, 1)).toHaveValue("PREPARING");

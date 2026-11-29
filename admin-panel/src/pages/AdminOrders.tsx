@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import { ORDER_STEPS, CANCELLED, orderStatusLabel } from "../orderStatus";
 import AdminShipmentCell from "../components/AdminShipmentCell";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { hasShipmentField, onOrphanedShipmentSettled, parseAdminOrder, parseAdminShipment, parseCommandOrder } from "../shipment";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
@@ -158,6 +159,14 @@ export default function AdminOrders() {
 
 
     const [savingId, setSavingId] = useState<number | null>(null);
+    // İptal onayı bekleyen sipariş (onay penceresi açık). Seçim kutusu siparişin kayıtlı durumuna
+    // bağlı olduğundan pencere açıkken ve vazgeçilince kutu eski değerini gösterir.
+    const [cancelTarget, setCancelTarget] = useState<AdminOrderResponse | null>(null);
+    // İptal isteği sürüyor: pencereyi kilitler. Ortak savingId'ye bağlı değil; başka satırın durum
+    // isteği önce biterse kilit açılmaz.
+    const [cancelBusy, setCancelBusy] = useState(false);
+    // Çift tıklamada ikinci tık düğme kilitlenmeden gelebilir: aynı anda tek iptal isteği.
+    const cancelling = useRef(false);
 
     /** Satırı yerelde günceller ve sürmekte olan liste isteğinin eski cevabına karşı korur. */
     const updateRow = (orderId: number, update: (item: AdminOrderResponse) => AdminOrderResponse) => {
@@ -169,12 +178,28 @@ export default function AdminOrders() {
         }));
     };
 
-    const changeStatus = async (order: AdminOrderResponse, status: OrderStatus) => {
+    /** Seçim kutusu değişti: iptal önce onay penceresi açar, diğer durumlar hemen kaydedilir. */
+    const selectStatus = (order: AdminOrderResponse, status: OrderStatus) => {
         if (status === order.status) return;
-        if (status === CANCELLED && !window.confirm(
-            `#${order.id} numaralı sipariş iptal edilecek. Ödemesi alındıysa ${money(order.total)} müşteriye iade edilir ve stok geri bırakılır. Devam edilsin mi?`)) {
-            return;
+        if (status === CANCELLED) setCancelTarget(order);
+        else void changeStatus(order, status);
+    };
+
+    /** Onay penceresinde "Evet, iptal et": tek istek gider, sonuç gelince (başarı ya da hata) pencere kapanır. */
+    const confirmCancel = async () => {
+        if (!cancelTarget || cancelling.current) return;
+        cancelling.current = true;
+        setCancelBusy(true);
+        try {
+            await changeStatus(cancelTarget, CANCELLED);
+        } finally {
+            cancelling.current = false;
+            setCancelBusy(false);
+            setCancelTarget(null);
         }
+    };
+
+    const changeStatus = async (order: AdminOrderResponse, status: OrderStatus) => {
         setError("");
         setSuccess("");
         setSavingId(order.id);
@@ -291,7 +316,7 @@ export default function AdminOrders() {
                                             <td onClick={(event) => event.stopPropagation()}>
                                                 <select className="input" value={order.status} disabled={savingId === order.id || order.status === CANCELLED || locked}
                                                     title={order.status === CANCELLED ? "İptal edilen sipariş yeniden açılamaz." : locked ? SHIPMENT_LOCKED : undefined}
-                                                    onChange={(event) => changeStatus(order, event.target.value as OrderStatus)}>
+                                                    onChange={(event) => selectStatus(order, event.target.value as OrderStatus)}>
                                                     {options.map((status) => <option key={status} value={status}>{orderStatusLabel(status)}</option>)}
                                                 </select>
                                             </td>
@@ -316,6 +341,14 @@ export default function AdminOrders() {
                     </div>
                 )}
             </section>
+            {cancelTarget && (
+                <ConfirmDialog title="Siparişi iptal et" confirmLabel="Evet, iptal et" busyLabel="İptal ediliyor…"
+                    busy={cancelBusy} onConfirm={() => { void confirmCancel(); }} onCancel={() => setCancelTarget(null)}>
+                    {/* Backend iptalde ayrılan stoğu bırakır; ödemesi alınmış (PAID/REVIEW) siparişin tutarını da
+                        iyzico'ya iade isteğiyle geri öder. Ödeme durumu bu listede gelmediği için iade cümlesi koşullu. */}
+                    <p>#{cancelTarget.id} numaralı sipariş iptal edilecek. Ayrılan ürünler stoğa geri döner. Ödemesi alındıysa {money(cancelTarget.total)} iyzico üzerinden müşteriye iade edilir. Bu işlem geri alınamaz.</p>
+                </ConfirmDialog>
+            )}
         </>
     );
 }
