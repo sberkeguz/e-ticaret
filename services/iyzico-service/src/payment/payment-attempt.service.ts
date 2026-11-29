@@ -1,10 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ApiProblem } from "../api/api-problem.js";
 import type { CreatePaymentRequest, PaymentAttemptView, CheckoutFormCallback, ThreeDSCallback } from "../api/payment.dto.js";
-import { type AttemptStatus, IN_FLIGHT } from "../attempt/attempt-status.js";
+import { type AttemptStatus, CHECKOUT_FORM_LIFETIME_MS, IN_FLIGHT } from "../attempt/attempt-status.js";
 import {
   AttemptNotFoundError,
   AttemptStore,
+  FormNotVerifiedError,
   isUniqueViolation,
   type PaymentAttempt,
   record,
@@ -19,6 +20,7 @@ import {
 } from "../provider/iyzico.gateway.js";
 import { BackgroundWork } from "./background-work.js";
 import { money, moneyText, sumMoney } from "../money.js";
+import { sameSecret } from "../secret-compare.js";
 import { requestFingerprint } from "./request-fingerprint.js";
 
 export interface StartResult {
@@ -71,6 +73,9 @@ export class PaymentAttemptService {
       return this.replay(existing, fingerprint, runAsync);
     }
 
+    // Siparişin ödenebilir olabilecek Ödeme Formları önce iyzico'ya sorulur (işlem DIŞINDA).
+    const supersedable = await this.checkLiveForms(request.orderId);
+
     let attempt: PaymentAttempt;
     try {
       attempt = await this.store.create({
@@ -82,8 +87,12 @@ export class PaymentAttemptService {
         threeDS: request.threeDS || checkoutForm,
         traceId,
         id: options.attemptId,
-      });
+      }, supersedable);
     } catch (error) {
+      if (error instanceof FormNotVerifiedError) {
+        // Sorgudan sonra açılmış, henüz sorulmamış bir form: iyzico'ya sorulmadan iptal edilmez.
+        throw ApiProblem.orderHasActiveAttempt(request.orderId);
+      }
       if (!isUniqueViolation(error)) {
         throw error;
       }
@@ -98,8 +107,9 @@ export class PaymentAttemptService {
     this.log.log(`Deneme ${attempt.id} oluşturuldu: sipariş ${request.orderId}, ${request.amount} TL, ${checkoutForm ? "Ödeme Formu" : `3D=${request.threeDS}`}, trace ${traceId}`);
 
     if (runAsync) {
-      // Kart yalnızca bu kapanışın (closure) içinde, bellekte yaşar; veritabanına yazılmaz.
-      // Süreç iyzico çağrısından önce ölürse deneme CREATED kalır: para çekilmemiştir,
+      // HTTP-async yolu (Prefer: respond-async): kart yalnızca bu kapanışın (closure) içinde, bellekte
+      // yaşar; veritabanına yazılmaz. (2D kuyruk yolu buraya gelmez: orada kart, onaylanana kadar
+      // RabbitMQ mesajında da durur; bkz. ChargeRequestsConsumer.) Süreç iyzico çağrısından önce ölürse deneme CREATED kalır: para çekilmemiştir,
       // kullanıcı yeniden dener (yeni deneme eskisini iptal eder).
       this.background.run(`deneme ${attempt.id}`, () => this.sendAndCharge(attempt.id, request));
       return { view: toView(attempt), replayed: false, accepted: true };
@@ -119,6 +129,42 @@ export class PaymentAttemptService {
       return this.startCheckoutForm(id, request);
     }
     return request.threeDS ? this.startThreeDS(id, request) : this.charge(id, request);
+  }
+
+  /**
+   * Yeni denemeden önce siparişin ödenebilir olabilecek formlarını iyzico'ya sorar (form token'ı ~30 dk
+   * ödenebilir kalır, iptal API'si yoktur). Döndürdüğü AWAITING_3DS form denemeleri ödenmemiş görünür
+   * ve yeni deneme bunları iptal edip izlemeye alabilir.
+   *  - Bekleyen form ödenmiş (PAID / paymentId'li UNCERTAIN): sonuç uygulanır, 409.
+   *  - İzlenen (FAILED) form geç ödenmiş: SUCCEEDED/VERIFYING yapılır, 409.
+   *  - Reddedilmiş ya da paymentId'siz belirsiz bekleyen form: iptal edilebilir.
+   *  - iyzico'ya ulaşılamazsa 502; hiçbir deneme değiştirilmez.
+   */
+  private async checkLiveForms(orderId: number): Promise<string[]> {
+    const supersedable: string[] = [];
+    for (const form of await this.store.findLiveForms(orderId)) {
+      let outcome: ChargeOutcome;
+      try {
+        outcome = await this.gateway.retrieveCheckoutForm(expectedOf(form), form.checkoutToken!);
+      } catch (error) {
+        if (error instanceof ProviderNotReachedError || error instanceof ProviderNoAnswerError) {
+          this.log.warn(`Sipariş ${orderId}: önceki ödeme formu (deneme ${form.id}) iyzico'ya sorulamadı: ${error.message}`);
+          throw ApiProblem.providerFailed("Önceki ödeme formunuzun durumu doğrulanamadı; birkaç dakika sonra tekrar deneyin.");
+        }
+        throw error;
+      }
+      if (form.status === "AWAITING_3DS") {
+        if (mayBePaid(outcome)) {
+          await this.settleFormOutcome(form, outcome);
+          throw ApiProblem.orderHasActiveAttempt(orderId);
+        }
+        supersedable.push(form.id);
+      } else if (mayBePaid(outcome)) {
+        await this.applyWatchedFormOutcome(form.id, outcome);
+        throw ApiProblem.orderHasActiveAttempt(orderId);
+      }
+    }
+    return supersedable;
   }
 
   private replay(attempt: PaymentAttempt, fingerprint: string, runAsync: boolean): StartResult {
@@ -212,12 +258,18 @@ export class PaymentAttemptService {
         failureReason: "3D Secure doğrulaması başarısız.",
       });
     }
-    const confirming = await this.store.move(id, "AWAITING_3DS", {
+    // Siparişin başka bir ödemesi (ör. geç ödenen eski Ödeme Formu) zaten başarılıysa confirm
+    // gönderilmez: ikinci çekimi biz açmayız. Kontrol ve geçiş aynı kilitli işlemdedir.
+    const confirming = await this.store.moveUnlessOrderPaid(id, "AWAITING_3DS", {
       to: "CONFIRM_SENT",
       note: "SMS onaylandı, para çekme isteği gönderiliyor",
+    }, {
+      to: "FAILED",
+      note: "Siparişin başka bir ödemesi başarılı; para çekme isteği gönderilmedi",
+      failureReason: "Sipariş başka bir ödemeyle ödendi; kartınızdan para çekilmedi.",
     });
-    if (!confirming) {
-      return toView(await this.store.get(id)); // diğer dönüş bizden önce davrandı
+    if (!confirming || confirming.status !== "CONFIRM_SENT") {
+      return toView(confirming ?? (await this.store.get(id))); // diğer dönüş önce davrandı ya da sipariş ödenmiş
     }
 
     let outcome: ChargeOutcome;
@@ -238,8 +290,9 @@ export class PaymentAttemptService {
   }
 
   /**
-   * Kuyrukla gelen ama iyzico'ya gönderilmeyecek 2D isteği (süresi geçmiş veya geçersiz): deneme
-   * başarısız olarak kaydedilir ve PaymentFailed olayı yayınlanır. Aynı istek tekrar gelirse bir şey yapmaz.
+   * Kuyrukla gelen ama iyzico'ya gönderilmeyecek 2D isteği (süresi geçmiş, geçersiz ya da sipariş
+   * meşgul): deneme doğrudan FAILED olarak kaydedilir ve PaymentFailed olayı yayınlanır. Siparişin
+   * diğer denemelerine dokunmaz (canlı Ödeme Formunu iptal etmez). Aynı istek tekrar gelirse bir şey yapmaz.
    */
   async rejectRequest(attemptId: string, idempotencyKey: string, orderId: number, amount: string,
                       traceId: string, reason: string): Promise<void> {
@@ -247,16 +300,15 @@ export class PaymentAttemptService {
       return;
     }
     try {
-      await this.store.create({
+      await this.store.createRejected({
         id: attemptId, orderId, idempotencyKey, requestHash: "-".repeat(64), amount: moneyText(amount), threeDS: false, traceId,
-      });
+      }, reason);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return; // aynı istek ikinci kez geldi
+        return; // aynı istek (numara ya da anahtar) ikinci kez geldi
       }
       throw error;
     }
-    await this.finish(attemptId, "CREATED", { to: "FAILED", note: "Kuyruktaki istek reddedildi", failureReason: reason });
     this.log.warn(`Deneme ${attemptId} (sipariş ${orderId}) iyzico'ya gönderilmedi: ${reason}`);
   }
 
@@ -292,9 +344,15 @@ export class PaymentAttemptService {
    */
   async completeCheckoutForm(id: string, callback: CheckoutFormCallback): Promise<PaymentAttemptView> {
     const attempt = await this.store.get(id);
-    if (!attempt.checkoutToken || attempt.checkoutToken !== callback.token) {
+    // Token sabit sürede karşılaştırılır (sameSecret); eksik token hiçbir zaman eşleşmez.
+    if (!attempt.checkoutToken || !sameSecret(attempt.checkoutToken, callback.token)) {
       this.log.warn(`Ödeme formu dönüşü eşleşmedi: deneme ${id}`);
       throw ApiProblem.callbackRejected("Dönüş bu ödeme denemesiyle eşleşmiyor.");
+    }
+    if (attempt.status === "FAILED") {
+      // Token'lı FAILED form (yerine yeni deneme geçmiş, izlemesi bitmiş de olabilir): müşteri formu
+      // geç ödemiş olabilir; her dönüşte beklemeden iyzico'ya sorulur.
+      return this.watchSupersededForm(attempt);
     }
     if (attempt.status !== "AWAITING_3DS") {
       return toView(attempt);
@@ -320,10 +378,9 @@ export class PaymentAttemptService {
 
   /**
    * Mutabakat: müşteri formu açık bıraktı ya da dönüş bize ulaşmadı. Müşteri ödemiş olabilir; bu
-   * yüzden önce iyzico'ya sorulur. Form süresi (30 dk) dolana kadar ödenmemişse beklemeye devam edilir.
+   * yüzden önce iyzico'ya sorulur, sonuç settleFormOutcome ile uygulanır.
    */
-  private async recoverCheckoutForm(attempt: PaymentAttempt): Promise<PaymentAttemptView> {
-    const id = attempt.id;
+  private async recoverCheckoutForm(attempt: PaymentAttempt, now: Date = new Date()): Promise<PaymentAttemptView> {
     let outcome: ChargeOutcome;
     try {
       outcome = await this.gateway.retrieveCheckoutForm(expectedOf(attempt), attempt.checkoutToken!);
@@ -333,21 +390,184 @@ export class PaymentAttemptService {
       }
       throw error;
     }
-    if (outcome.result === "PAID") {
-      const confirming = await this.store.move(id, "AWAITING_3DS", { to: "CONFIRM_SENT", note: "Mutabakat: form ödenmiş" });
-      return confirming ? this.applyOutcome(id, "CONFIRM_SENT", outcome) : toView(await this.store.get(id));
+    return this.settleFormOutcome(attempt, outcome, now);
+  }
+
+  /**
+   * AWAITING_3DS'teki form denemesine iyzico'nun form sorgusu cevabını uygular. Normal dönüş yolu
+   * (completeCheckoutForm → applyOutcome) ile aynı sonucu verir:
+   *  - PAID ya da paymentId'li UNCERTAIN (fraud incelemesi, imza/tutar uyuşmazlığı) → CONFIRM_SENT →
+   *    applyOutcome: SUCCEEDED ya da VERIFYING (iyzicoPaymentId yazılır). Belirsizlik FAILED yapılmaz.
+   *  - DECLINED → FAILED (iyzicoPaymentId yazılır).
+   *  - paymentId'siz UNCERTAIN (form doldurulmadı): form ömrü dolana kadar beklenir. Ömür dolunca
+   *    iyzico'ya conversationId (= deneme numarası) ile sorulur: kayıt yok/reddedildi → FAILED;
+   *    ödenmiş ya da paymentId'li belirsiz → CONFIRM_SENT → applyOutcome; sorulamadı ya da hâlâ
+   *    paymentId'siz belirsiz → AWAITING_3DS kalır, sonraki turda tekrar sorulur. Doğrudan VERIFYING
+   *    yapılmaz: backend VERIFYING'de siparişi incelemeye alır, terk edilen her form gürültü olur.
+   */
+  private async settleFormOutcome(attempt: PaymentAttempt, outcome: ChargeOutcome, now: Date = new Date()): Promise<PaymentAttemptView> {
+    const id = attempt.id;
+    if (mayBePaid(outcome)) {
+      return this.confirmForm(id, outcome, "Form sonucu iyzico'dan alındı");
     }
     if (outcome.result === "DECLINED") {
       return this.finish(id, "AWAITING_3DS", {
-        to: "FAILED", note: "Mutabakat: form ödemesi başarısız", failureReason: outcome.message || "Ödeme başarısız.",
+        to: "FAILED",
+        note: "Mutabakat: form ödemesi başarısız",
+        iyzicoPaymentId: outcome.iyzicoPaymentId,
+        failureReason: outcome.message || "Ödeme başarısız.",
       });
     }
-    if (Date.now() - attempt.updatedAt.getTime() < CHECKOUT_FORM_LIFETIME_MS) {
+    if (now.getTime() - attempt.updatedAt.getTime() < CHECKOUT_FORM_LIFETIME_MS) {
       return toView(attempt);
     }
-    return this.finish(id, "AWAITING_3DS", {
-      to: "FAILED", note: "Mutabakat: ödeme formu zamanında doldurulmadı", failureReason: "Ödeme formu zamanında tamamlanmadı.",
-    });
+    let inquiry: ChargeOutcome;
+    try {
+      inquiry = await this.gateway.inquire(expectedOf(attempt), null);
+    } catch (error) {
+      if (error instanceof ProviderNotReachedError || error instanceof ProviderNoAnswerError) {
+        this.log.warn(`Deneme ${id}: ömrü dolan ödeme formu iyzico'ya sorulamadı (${error.message}); sonraki turda tekrar sorulacak`);
+        return toView(attempt);
+      }
+      throw error;
+    }
+    if (inquiry.result === "NOT_FOUND" || inquiry.result === "DECLINED") {
+      return this.finish(id, "AWAITING_3DS", {
+        to: "FAILED",
+        note: `Mutabakat: ödeme formu zamanında doldurulmadı (iyzico: ${inquiry.result})`,
+        iyzicoPaymentId: inquiry.iyzicoPaymentId,
+        failureReason: "Ödeme formu zamanında tamamlanmadı.",
+      });
+    }
+    if (mayBePaid(inquiry)) {
+      return this.confirmForm(id, inquiry, "Mutabakat: ömrü dolan form iyzico'da bulundu");
+    }
+    this.log.warn(`Deneme ${id}: ömrü dolan ödeme formunun sonucu hâlâ belirsiz (${inquiry.message}); sonraki turda tekrar sorulacak`);
+    return toView(attempt);
+  }
+
+  /** AWAITING_3DS → CONFIRM_SENT → applyOutcome. Başka bir istek önce davrandıysa güncel durumu döner. */
+  private async confirmForm(id: string, outcome: ChargeOutcome, note: string): Promise<PaymentAttemptView> {
+    const confirming = await this.store.move(id, "AWAITING_3DS", { to: "CONFIRM_SENT", note });
+    return confirming ? this.applyOutcome(id, "CONFIRM_SENT", outcome) : toView(await this.store.get(id));
+  }
+
+  // ---------------------------------------------------------------- izlenen (yerine yeni deneme geçmiş) form
+
+  /**
+   * Token'lı FAILED formu iyzico'ya sorar. Mutabakat izlenenleri (formWatchUntil dolu) her turda,
+   * geç gelen form dönüşü izlemesi bitmiş olsa da hemen çağırır.
+   *  - PAID → lateFormPayment; paymentId'li UNCERTAIN → VERIFYING (izleme bitmiş olsa da).
+   *  - Ödenmemiş görünüyor ve izlenmiyorsa (izleme bitmiş) bir şey yapılmaz.
+   *  - İzleme süresi (form ömrü) dolmadıysa beklenir.
+   *  - Süre dolduysa conversationId ile sorulur: NOT_FOUND/DECLINED → izleme biter (yeni olay yok);
+   *    PAID / paymentId'li belirsiz → yukarıdaki gibi.
+   *  - Sorulamadı ya da cevap kesin değil → izleme sürer. Süre sınırı yoktur: kesin "kayıt yok"
+   *    cevabı olmadan bırakılmaz.
+   */
+  async watchSupersededForm(attempt: PaymentAttempt, now: Date = new Date()): Promise<PaymentAttemptView> {
+    const id = attempt.id;
+    if (attempt.status !== "FAILED" || !attempt.checkoutToken) {
+      return toView(attempt);
+    }
+    let outcome: ChargeOutcome;
+    try {
+      outcome = await this.gateway.retrieveCheckoutForm(expectedOf(attempt), attempt.checkoutToken);
+    } catch (error) {
+      if (error instanceof ProviderNotReachedError || error instanceof ProviderNoAnswerError) {
+        this.log.warn(`İzlenen form ${id} iyzico'ya sorulamadı (${error.message}); izleme sürüyor`);
+        return toView(attempt);
+      }
+      throw error;
+    }
+    if (mayBePaid(outcome)) {
+      return this.applyWatchedFormOutcome(id, outcome);
+    }
+    if (!attempt.formWatchUntil || now < attempt.formWatchUntil) {
+      return toView(attempt);
+    }
+    let inquiry: ChargeOutcome;
+    try {
+      inquiry = await this.gateway.inquire(expectedOf(attempt), null);
+    } catch (error) {
+      if (error instanceof ProviderNotReachedError || error instanceof ProviderNoAnswerError) {
+        this.log.warn(`İzlenen form ${id} iyzico'ya sorulamadı (${error.message}); izleme sürüyor`);
+        return toView(attempt);
+      }
+      throw error;
+    }
+    if (inquiry.result === "NOT_FOUND" || inquiry.result === "DECLINED") {
+      const ended = await this.store.endFormWatch(id, `Form izlemesi bitti: iyzico ${inquiry.result}`);
+      return toView(ended ?? (await this.store.get(id)));
+    }
+    if (mayBePaid(inquiry)) {
+      return this.applyWatchedFormOutcome(id, inquiry);
+    }
+    this.log.warn(`İzlenen form ${id}: sonuç hâlâ belirsiz (${inquiry.message}); izleme sürüyor`);
+    return toView(attempt);
+  }
+
+  /** İzlenen formun ödenmiş olabileceği cevabı: PAID → lateFormPayment, paymentId'li UNCERTAIN → VERIFYING. */
+  private async applyWatchedFormOutcome(id: string, outcome: ChargeOutcome): Promise<PaymentAttemptView> {
+    if (outcome.result === "PAID") {
+      return this.lateFormPayment(id, outcome);
+    }
+    return this.lateFormVerifying(id, outcome, "İzlenen eski form: sonuç belirsiz", outcome.message || "Ödeme sonucu iyzico'dan doğrulanıyor.");
+  }
+
+  /**
+   * Token'lı FAILED form geç ödendi: FAILED → SUCCEEDED; siparişin henüz para çekilmemiş kardeş
+   * denemeleri aynı işlemde iptal edilir (bkz. AttemptStore.settleLateForm). Siparişin zaten başarılı
+   * ödemesi varsa ("siparişte tek başarılı ödeme" indeksi) FAILED → VERIFYING: ikinci çekim, admin
+   * incelemeli (otomatik iade yok). Deneme bu arada başka yoldan değiştiyse güncel durumu döner.
+   */
+  private async lateFormPayment(id: string, outcome: ChargeOutcome): Promise<PaymentAttemptView> {
+    try {
+      const paid = await this.store.settleLateForm(id, {
+        to: "SUCCEEDED", note: "Eski ödeme formu geç ödendi", iyzicoPaymentId: outcome.iyzicoPaymentId,
+      });
+      return toView(paid ?? (await this.store.get(id)));
+    } catch (error) {
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+      this.log.error(`Sipariş için ikinci başarılı ödeme (geç ödenen eski form)! deneme ${id}`);
+      return this.lateFormVerifying(id, outcome, "Siparişin zaten başarılı bir ödemesi var; eski form geç ödendi",
+        SECOND_PAYMENT_REASON);
+    }
+  }
+
+  /**
+   * FAILED → VERIFYING (ödeme numarasıyla); kardeş denemelere dokunulmaz. Siparişte başka aktif
+   * deneme varsa "tek aktif deneme" indeksi izin vermez: form FAILED kalır, ödeme numarası yazılır ve
+   * PaymentExtraCharged bir kez yayınlanır (bkz. AttemptStore.noteExtraCharge); form izlemede tutulur
+   * (izlemesi bitmişse yeniden alınır), mutabakat sonraki turlarda tekrar dener.
+   */
+  private async lateFormVerifying(id: string, outcome: ChargeOutcome, note: string, reason: string): Promise<PaymentAttemptView> {
+    try {
+      const verifying = await this.store.settleLateForm(id, {
+        to: "VERIFYING", note, iyzicoPaymentId: outcome.iyzicoPaymentId, failureReason: reason,
+      });
+      return toView(verifying ?? (await this.store.get(id)));
+    } catch (error) {
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+      // Form ödenmiş (ya da ödenmiş olabilir) ama ne SUCCEEDED ne VERIFYING yapılabiliyor. Sessiz
+      // kalınmaz: ödeme numarası yazılır, PaymentExtraCharged bir kez yayınlanır ("ödenmedi" anlamına
+      // gelmez, admin incelemeli). İzleme sürer; engel kalkınca form normal yoldan sonuca bağlanır.
+      const paid = outcome.result === "PAID";
+      const noted = await this.store.noteExtraCharge(id, outcome.iyzicoPaymentId,
+        paid ? "Form ödendi ama siparişe sayılamadı (siparişin başka bir ödemesi var)"
+          : "Form ödenmiş olabilir ama siparişe sayılamadı (siparişin başka bir ödemesi var)",
+        paid ? EXTRA_CHARGE_REASON : EXTRA_CHARGE_MAYBE_REASON);
+      if (noted) {
+        this.log.error(`Form ${id} için siparişe sayılamayan çekim (PaymentExtraCharged); izleme sürüyor`);
+      } else {
+        this.log.warn(`Form ${id} ödenmiş olabilir ama siparişin başka bir ödemesi var; izleme sürüyor`);
+      }
+      return toView(noted ?? (await this.store.get(id)));
+    }
   }
 
   // ---------------------------------------------------------------- doğrulama
@@ -496,16 +716,24 @@ export class PaymentAttemptService {
         throw error;
       }
       // Veritabanı "siparişte tek başarılı ödeme" kuralını korudu: bu ikinci bir başarılı ödeme.
-      // Para çekildi; deneme incelemeye alınır (iade mutabakat adımında otomatik olacak).
-      this.log.error(`Sipariş için ikinci başarılı ödeme! deneme ${id}`);
+      // Para çekildi; deneme VERIFYING'e alınır (zaten VERIFYING ise orada kalır), ödeme numarası
+      // yazılır ve PaymentVerifying yayınlanır. Otomatik iade YOK: backend olayla admin uyarısı açar,
+      // iade admin kararıyla yapılır.
       if (from === "VERIFYING") {
-        return toView(await this.store.get(id));
+        // Sonuç önceki bir turda zaten yazılıp yayınlandıysa noteSecondPayment bir şey yapmaz (null).
+        const noted = await this.store.noteSecondPayment(id, outcome.iyzicoPaymentId,
+          "iyzico ödemeyi onayladı ama siparişin zaten başarılı bir ödemesi var", SECOND_PAYMENT_REASON);
+        if (noted) {
+          this.log.error(`Sipariş için ikinci başarılı ödeme! deneme ${id}`);
+        }
+        return toView(noted ?? (await this.store.get(id)));
       }
+      this.log.error(`Sipariş için ikinci başarılı ödeme! deneme ${id}`);
       return this.finish(id, from, {
         to: "VERIFYING",
         note: "Siparişin zaten başarılı bir ödemesi var",
         iyzicoPaymentId: outcome.iyzicoPaymentId,
-        failureReason: "Aynı sipariş için ikinci başarılı ödeme; iade edilmeli.",
+        failureReason: SECOND_PAYMENT_REASON,
       });
     }
   }
@@ -522,11 +750,21 @@ export class PaymentAttemptService {
  */
 export const NOT_FOUND_FINAL_AFTER_MS = 10 * 60_000;
 
+/**
+ * Aynı siparişe ikinci başarılı ödeme düştüğünde denemeye yazılan sebep. AttemptStore.noteSecondPayment
+ * bu metin (ve ödeme numarası) zaten yazılıysa olayı tekrar yayınlamaz; üç yol da aynı metni kullanır.
+ */
+const SECOND_PAYMENT_REASON = "Aynı sipariş için ikinci başarılı ödeme; admin incelemeli.";
+
+/**
+ * PaymentExtraCharged ile yayınlanan sebepler (deneme FAILED kalır). AttemptStore.noteExtraCharge aynı
+ * metin ve ödeme numarası zaten yazılıysa olayı tekrar yayınlamaz.
+ */
+const EXTRA_CHARGE_REASON = "Bu denemeden para çekildi ama siparişe sayılamadı (siparişin başka bir ödemesi var); admin incelemeli.";
+const EXTRA_CHARGE_MAYBE_REASON = "Bu denemeden para çekilmiş olabilir ama siparişe sayılamadı (siparişin başka bir ödemesi var); admin incelemeli.";
+
 /** iyzico'ya bağlanılamadığında müşteriye gösterilen sebep (teknik ayrıntı yalnız notta/logda). */
 const PROVIDER_UNREACHABLE = "Ödeme sistemine şu an ulaşılamıyor; kartınızdan para çekilmedi. Lütfen biraz sonra tekrar deneyin.";
-
-/** iyzico Ödeme Formu token'ı 30 dk geçerli; birkaç dakika pay bırakılır. */
-const CHECKOUT_FORM_LIFETIME_MS = 35 * 60_000;
 
 export function toView(
   attempt: PaymentAttempt,
@@ -559,6 +797,11 @@ function transitionFor(outcome: ChargeOutcome): Transition {
     case "NOT_FOUND":
       return { to: "VERIFYING", note: `Sonuç belirsiz: ${outcome.message}`, iyzicoPaymentId, failureReason: outcome.message };
   }
+}
+
+/** Form/sorgu cevabı "para çekilmiş olabilir" diyor mu? (PAID ya da paymentId'li belirsiz) */
+function mayBePaid(outcome: ChargeOutcome): boolean {
+  return outcome.result === "PAID" || (outcome.result === "UNCERTAIN" && !!outcome.iyzicoPaymentId);
 }
 
 function expectedOf(attempt: PaymentAttempt): Expected {

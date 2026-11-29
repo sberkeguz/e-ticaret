@@ -44,7 +44,8 @@ public class PaymentAlert {
     @Column(nullable = false, unique = true)
     private UUID attemptId;
 
-    @Column(length = 50)
+    /** En çok 255 (V22): değer deneme sonucundan, o da eski kayıtlarda payments.token'dan gelebilir. */
+    @Column(length = 255)
     private String iyzicoPaymentId;
 
     @Column(precision = 12, scale = 2)
@@ -61,4 +62,11 @@ public class PaymentAlert {
     private Instant createdAt = Instant.now();
 
     private Instant resolvedAt;
+
+    /**
+     * true: uyarıyı sistem kapattı, çünkü deneme sonradan siparişe sayıldı (para siparişin parası).
+     * Deneme yeniden sayılmaz olursa uyarı tekrar açılır. Admin'in kapattığı uyarıda false kalır (V20).
+     */
+    @Column(nullable = false)
+    private boolean autoResolved;
 }

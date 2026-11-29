@@ -16,6 +16,7 @@ import com.sarikaya.e_ticaret.payment.dto.CheckoutResponse;
 import com.sarikaya.e_ticaret.payment.dto.PayOrderRequest;
 import com.sarikaya.e_ticaret.payment.dto.PaymentStatusResponse;
 import com.sarikaya.e_ticaret.payment.entity.Payment;
+import com.sarikaya.e_ticaret.payment.entity.PaymentAttemptOutcome;
 import com.sarikaya.e_ticaret.payment.events.PaymentEventTopology;
 import com.sarikaya.e_ticaret.payment.outbox.OutboxRelay;
 import com.sarikaya.e_ticaret.payment.entity.PaymentStatus;
@@ -28,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -41,8 +43,12 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Sipariş, stok ve sepet tarafı. Kartla ödeme IyzicoService'e devredilir:
- * kart bilgisi oraya senkron HTTP ile gider, burada yazılmaz ve loglanmaz.
+ * Sipariş, stok ve sepet tarafı. Kartla ödeme IyzicoService'e devredilir; kart bilgisi hiçbir zaman loglanmaz.
+ * Kartın yolu ödeme türüne göre değişir:
+ * - 2D: kart, sipariş işlemiyle aynı veritabanı işleminde outbox'a şifresiz yazılır, RabbitMQ ile gider;
+ *   yayın onayı gelince {@link OutboxRelay} kartı outbox satırından siler (bkz. requestTwoDCharge).
+ * - 3D: kart iyzico-service'e senkron HTTP isteğinin gövdesinde gider; backend'de hiçbir yere yazılmaz.
+ * - iyzico Ödeme Formu: kart bize hiç gelmez, müşteri iyzico'nun formunu doldurur.
  *
  * Ödeme sırasında backend kendi ödeme satırını kilitli tutar; böylece aynı siparişe
  * gelen ikinci istek, iptal veya süre dolumu ilk ödeme bitene kadar bekler.
@@ -60,8 +66,15 @@ public class PaymentService {
     /** Para çekme isteğinin iyzico'da sürdüğü ya da sonucunun belirsiz olduğu durumlar. */
     private static final Set<String> IN_FLIGHT_AT_PROVIDER = Set.of("CREATED", "SENT", "CONFIRM_SENT", "VERIFYING");
     private static final Pattern CLIENT_KEY = Pattern.compile("[A-Za-z0-9-]{8,64}");
+    /**
+     * iyzico Ödeme Formu token'ının kabul edilen biçimi (herkese açık form-callback ucu için sınır).
+     * En çok 100 karakter: iyzico-service aynı sınırı uygular (DTO @MaxLength(100), checkout_token
+     * VARCHAR(100)); daha uzun token orada saklanamaz, gerçek olamaz.
+     */
+    private static final Pattern CHECKOUT_FORM_TOKEN = Pattern.compile("[A-Za-z0-9._-]{1,100}");
 
     private final OrderRepository orders;
+    private final TransactionTemplate transactions;
     private final PaymentRepository payments;
     private final ProductRepository products;
     private final UserRepository users;
@@ -88,8 +101,10 @@ public class PaymentService {
             UserRepository users,
             CartItemRepository cartItems,
             IyzicoServiceClient iyzicoService,
-            OutboxRelay outbox) {
+            OutboxRelay outbox,
+            TransactionTemplate transactions) {
         this.outbox = outbox;
+        this.transactions = transactions;
         this.orders = orders;
         this.payments = payments;
         this.products = products;
@@ -281,7 +296,7 @@ public class PaymentService {
         AttemptResult result = iyzicoService.startPayment(idempotencyKey,
                 startPayment(order, user, email, identityNumber, card, threeDS, ip), async);
 
-        payment.setAttemptId(result.attemptId());
+        payment.startAttempt(result.attemptId());
         if (result.iyzicoPaymentId() != null) {
             payment.setToken(result.iyzicoPaymentId());
         }
@@ -299,7 +314,7 @@ public class PaymentService {
                         : CheckoutResponse.threeDS(result.threeDSHtmlContent());
             }
             case "SUCCEEDED", "VERIFYING" -> {
-                applyAttemptResult(payment, order, result.status());
+                applySyncResult(payment, order, result.status(), result.iyzicoPaymentId());
                 payments.save(payment);
                 yield CheckoutResponse.of(resultName(payment));
             }
@@ -319,6 +334,10 @@ public class PaymentService {
      * iyzico-service'e gider. Backend iyzico-service'e HTTP isteği atmaz; servis kapalıyken de sipariş
      * alınır ve istek kuyrukta bekler. Sonuç RabbitMQ olayıyla gelir; ekran sonucu GET .../status ile sorar.
      *
+     * Komutun içindeki request.card kart bilgisini (numara, CVC dahil) şifresiz taşır: outbox satırında
+     * RabbitMQ yayın onayı gelene kadar durur, onaydan sonra OutboxRelay.publishBatch onu withoutCard ile
+     * satırdan siler. Bu metottaki log satırı yalnızca sipariş ve deneme numarasını yazar.
+     *
      * İstek CHARGE_WINDOW içinde işlenmezse iyzico-service onu iyzico'ya göndermeden reddeder; böylece
      * süresi dolmuş bir siparişten sonradan para çekilmez.
      */
@@ -329,7 +348,7 @@ public class PaymentService {
         }
         UUID attemptId = UUID.randomUUID();
         Instant deadline = Instant.now().plus(CHARGE_WINDOW);
-        payment.setAttemptId(attemptId);
+        payment.startAttempt(attemptId);
         payment.setLastAttemptStatus(REQUESTED);
         payment.setFailureReason(null);
         payment.setChargeDeadline(deadline);
@@ -367,14 +386,21 @@ public class PaymentService {
         }
 
         AttemptResult result = iyzicoService.completeThreeDS(attemptId, callback);
+        // Form yolundaki gibi: iade gerekirse doğru iyzico ödemesi bulunsun.
+        if (result.iyzicoPaymentId() != null) {
+            payment.setToken(result.iyzicoPaymentId());
+        }
         return switch (result.status()) {
             case "SUCCEEDED", "VERIFYING" -> {
-                applyAttemptResult(payment, payment.getOrder(), result.status());
+                applySyncResult(payment, payment.getOrder(), result.status(), result.iyzicoPaymentId());
                 yield resultName(payment);
             }
             // Banka doğrulaması geçmedi veya kart reddedildi; para çekilmedi.
             // Sipariş, yeniden denenebilmesi için beklemede kalır.
-            case "FAILED" -> "declined";
+            case "FAILED" -> {
+                applySyncResult(payment, payment.getOrder(), "FAILED", result.iyzicoPaymentId());
+                yield "declined";
+            }
             default -> "pending";
         };
     }
@@ -382,8 +408,17 @@ public class PaymentService {
     /**
      * iyzico Ödeme Formu tamamlanınca tarayıcı buraya POST edilir (adreste deneme numarası, gövdede
      * formun token'ı). Sonucu IyzicoService iyzico'ya sorar. Dönen değer: success | review | declined | pending
+     *
+     * İşlem sınırı: metot kendisi @Transactional DEĞİLDİR. Kaydı bulup işleyen kısım
+     * (completeKnownCheckoutForm) TransactionTemplate ile açılan tek bir işlemde, ödeme satırı kilitliyken
+     * çalışır. Kayıt yoksa o işlem hemen kaydedilip kapanır; yerine yenisi gelmiş eski denemenin dönüşü
+     * (forwardSupersededCheckoutForm) bu işlemin dışında, hiçbir satır kilidi ve veritabanı bağlantısı
+     * tutulmadan iyzico-service'e iletilir.
+     *
+     * Uç herkese açıktır: token, veritabanına ve iyzico-service'e gitmeden önce biçim olarak sınanır
+     * (CHECKOUT_FORM_TOKEN: en çok 100 karakter; harf, rakam, '-', '_', '.'). iyzico Ödeme Formu token'ları
+     * kısadır; uymayan dönüş gerçek olamaz ve BadRequestException ile reddedilir (müşteri "error" görür).
      */
-    @Transactional
     public String completeCheckoutForm(String attempt, String token) {
         UUID attemptId;
         try {
@@ -391,27 +426,64 @@ public class PaymentService {
         } catch (IllegalArgumentException | NullPointerException e) {
             throw new BadRequestException("Geçersiz ödeme dönüşü.");
         }
-        if (token == null || token.isBlank()) {
+        if (token == null || !CHECKOUT_FORM_TOKEN.matcher(token).matches()) {
             throw new BadRequestException("Geçersiz ödeme dönüşü.");
         }
-        Payment payment = payments.findByAttemptIdForUpdate(attemptId)
-                .orElseThrow(() -> new ResourceNotFoundException("Ödeme bulunamadı."));
-        if (!PENDING.equals(payment.getStatus())) {
-            return resultName(payment);
+        Optional<String> known = transactions.execute(status -> completeKnownCheckoutForm(attemptId, token));
+        if (known != null && known.isPresent()) {
+            return known.get();
         }
+        return forwardSupersededCheckoutForm(attemptId, token);
+    }
+
+    /**
+     * Müşteri eski formu açık bırakıp yeni deneme başlatmış; eski denemenin kaydı artık bizde yok
+     * (ödeme satırındaki attemptId yenisiyle değişti). Backend durumu burada DEĞİŞMEZ: dönüş yalnızca
+     * iyzico-service'e iletilir, o eski denemeyi kendisi işler. Para çekildiyse sonuç RabbitMQ olayıyla
+     * PaymentEventHandler'a gelir; oradaki geç/ikinci ödeme uyarı dalları karşılar. Müşteriye her durumda
+     * "pending" gösterilir. Hata loguna yalnızca deneme numarası ve hata türü yazılır (token yazılmaz).
+     * Bu bir 2D HTTP yedek yolu değildir; yalnızca Ödeme Formu dönüşü içindir.
+     * Uç herkese açık olduğundan iletim kısa okuma zaman aşımlı çağrıyla yapılır (bkz.
+     * IyzicoServiceClient.forwardSupersededCheckoutForm); süre dolarsa da "pending" döner.
+     */
+    private String forwardSupersededCheckoutForm(UUID attemptId, String token) {
+        try {
+            iyzicoService.forwardSupersededCheckoutForm(attemptId, token);
+        } catch (RuntimeException e) {
+            log.warn("Yerine yenisi gelmiş form denemesi {} iyzico-service'e iletilemedi: {}",
+                    attemptId, e.getClass().getSimpleName());
+        }
+        return "pending";
+    }
+
+    /** Kayıt varsa onu kilitli işler ve sonucu döner; kayıt yoksa boş döner (çağıranın işleminde çalışır). */
+    private Optional<String> completeKnownCheckoutForm(UUID attemptId, String token) {
+        Optional<Payment> found = payments.findByAttemptIdForUpdate(attemptId);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        Payment payment = found.get();
+        if (!PENDING.equals(payment.getStatus())) {
+            return Optional.of(resultName(payment));
+        }
+        // Bu çağrı satır kilidi tutulurken yapılır (sınıf belgesindeki kural: aynı siparişe gelen diğer
+        // istekler bu ödeme bitene kadar bekler). Hata fırlarsa işlem geri alınır.
         AttemptResult result = iyzicoService.completeCheckoutForm(attemptId, token);
         if (result.iyzicoPaymentId() != null) {
             payment.setToken(result.iyzicoPaymentId());
         }
-        return switch (result.status()) {
+        return Optional.of(switch (result.status()) {
             case "SUCCEEDED", "VERIFYING" -> {
-                applyAttemptResult(payment, payment.getOrder(), result.status());
+                applySyncResult(payment, payment.getOrder(), result.status(), result.iyzicoPaymentId());
                 yield resultName(payment);
             }
             // Kart reddedildi; para çekilmedi. Sipariş, yeniden denenebilmesi için beklemede kalır.
-            case "FAILED" -> "declined";
+            case "FAILED" -> {
+                applySyncResult(payment, payment.getOrder(), "FAILED", result.iyzicoPaymentId());
+                yield "declined";
+            }
             default -> "pending";
-        };
+        });
     }
 
     /**
@@ -444,11 +516,14 @@ public class PaymentService {
         }
         return switch (attempt.status()) {
             case "SUCCEEDED", "VERIFYING" -> {
-                applyAttemptResult(payment, order, attempt.status());
+                applySyncResult(payment, order, attempt.status(), attempt.iyzicoPaymentId());
                 yield PaymentStatusResponse.of(statusName(payment));
             }
             // Para çekilmedi; sipariş beklemede kalır, kullanıcı başka kartla tekrar deneyebilir.
-            case "FAILED" -> new PaymentStatusResponse("declined", attempt.failureReason());
+            case "FAILED" -> {
+                applySyncResult(payment, order, "FAILED", attempt.iyzicoPaymentId());
+                yield new PaymentStatusResponse("declined", attempt.failureReason());
+            }
             case "AWAITING_3DS" -> PaymentStatusResponse.of("pending");
             default -> PaymentStatusResponse.of("processing");
         };
@@ -457,7 +532,8 @@ public class PaymentService {
     /**
      * Süresi dolan rezervasyonları bırakır. Ödemesi o anda iyzico'da işlenen sipariş
      * (CREATED/SENT/CONFIRM_SENT/VERIFYING) atlanır: sonucu beklenir, yoksa para çekilip sipariş
-     * düşmüş olabilirdi. IyzicoService'e ulaşılamazsa da atlanır (güvenli taraf).
+     * düşmüş olabilirdi. IyzicoService'e ulaşılamazsa da atlanır (güvenli taraf). Kargo gönderisi olan
+     * sipariş hiç düşürülmez (yalnız loglanır).
      */
     @Transactional
     public int expireReservations() {
@@ -477,8 +553,15 @@ public class PaymentService {
                 continue;
             }
             if ("SUCCEEDED".equals(attemptStatus)) {
-                // Olay henüz gelmedi ama para alınmış: siparişi düşürme, tamamla.
-                applyAttemptResult(payment, order, attemptStatus);
+                // Olay henüz gelmedi ama para alınmış: siparişi düşürme, tamamla (uzlaştırma ertelerse
+                // olay gelene kadar beklemede kalır; her iki durumda da süresi doldurulmaz).
+                applySyncResult(payment, order, attemptStatus, null);
+                continue;
+            }
+            if (payments.hasShipment(order.getId())) {
+                // Kargoya verilmiş sipariş (eski veri: ödeme kaydı beklemede) süre dolumuyla düşürülmez;
+                // kayıt ve sipariş olduğu gibi kalır, stok bırakılmaz.
+                log.warn("Sipariş {} kargoya verilmiş ama ödeme kaydı beklemede; süre dolumu atlandı", order.getId());
                 continue;
             }
             releaseStock(order);
@@ -553,6 +636,70 @@ public class PaymentService {
         users.findByIdForUpdate(order.getUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
         cartItems.deleteAll(cartItems.findByUser_IdOrderByIdAsc(order.getUser().getId()));
+    }
+
+    /**
+     * Senkron yoldan (ödeme başlatma, 3D/Form dönüşü, durum sorgusu, süre dolumu) gelen sonucu, ödeme
+     * satırı kilitliyken işler:
+     *  1. Kaydın baktığı denemenin payment_attempt_outcomes satırına yazılır (sıra numarası yok; olayın
+     *     sırası olay gelince yazılır). Aynı denemenin önceki sonucuyla birleştirme kuralı olaylarla aynıdır
+     *     (PaymentAttemptReconciliation.next).
+     *  2. SUCCEEDED/VERIFYING ise olaylarla aynı uzlaştırma (PaymentAttemptReconciliation.decide) çalışır.
+     *     Sonuç siparişe yalnız karar bu denemeyi PAID/REVIEW yapıyorsa, açılması gereken yeni bir uyarı
+     *     ya da kapatılması gereken uyarı yoksa ve sipariş kargoya verilmemişse işlenir.
+     *     Aksi halde kayıt ve sipariş değiştirilmez: iyzico-service her sonucu aynı işlemde olay olarak
+     *     da yayınlar; uyarıları açan/kapatan tam uzlaştırmayı PaymentEventHandler o olayla yapar.
+     * Çağıranlar yalnız PENDING kayıtta çağırır; PENDING kayıtta tabloda sayılabilecek başka para yoktur
+     * (olsaydı uzlaştırma kaydı PAID/REVIEW yapardı), bu yüzden pratikte karar doğrudan uygulanır.
+     */
+    private void applySyncResult(Payment payment, Order order, String attemptStatus, String iyzicoPaymentId) {
+        UUID attempt = payment.getAttemptId();
+        if (attempt == null) {
+            return;
+        }
+        if (payment.getStartedAttemptId() == null) {
+            payment.setStartedAttemptId(attempt);
+        }
+        Instant now = Instant.now();
+        Optional<PaymentAttemptOutcome> existing = payment.outcome(attempt);
+        PaymentAttemptOutcome outcome = payment.outcomeOrNew(attempt, attemptStatus, now);
+        if (existing.isPresent()) {
+            outcome.setStatus(PaymentAttemptReconciliation.next(outcome.getStatus(), outcome.isExtraCharged(), attemptStatus));
+        }
+        if ("VERIFYING".equals(attemptStatus)) {
+            outcome.setVerifyingReported(true);
+        }
+        if (iyzicoPaymentId != null) {
+            outcome.setIyzicoPaymentId(iyzicoPaymentId);
+        }
+        if (outcome.getAmount() == null) {
+            outcome.setAmount(order.getTotal());
+        }
+        outcome.setUpdatedAt(now);
+        if (!"SUCCEEDED".equals(attemptStatus) && !"VERIFYING".equals(attemptStatus)) {
+            return;
+        }
+
+        PaymentAttemptReconciliation.Decision decision = PaymentAttemptReconciliation.decide(payment.getStatus(),
+                attempt, payment.getStartedAttemptId(), payment.getAttemptOutcomes().stream()
+                        .map(o -> new PaymentAttemptReconciliation.Attempt(o.getAttemptId(), o.getStatus(), o.getLastSequence(), o.mayHaveCharged()))
+                        .toList());
+        boolean countsThisAttempt = attempt.equals(decision.attemptId())
+                && (decision.status() == PAID || decision.status() == REVIEW);
+        boolean alertsAlreadyOpen = decision.alerts().keySet().stream()
+                .allMatch(id -> payment.outcome(id).map(o -> Boolean.TRUE.equals(o.getAlerted())).orElse(false));
+        boolean noAlertToClose = !Boolean.TRUE.equals(outcome.getAlerted());
+        if (!countsThisAttempt || !alertsAlreadyOpen || !noAlertToClose) {
+            log.info("Sipariş {} deneme {} senkron sonucu ({}) kaydedildi; uzlaştırma ödeme olayına bırakıldı",
+                    order.getId(), attempt, outcome.getStatus());
+            return;
+        }
+        if (decision.status() != payment.getStatus() && payments.hasShipment(order.getId())) {
+            log.warn("Sipariş {} kargoya verilmiş: senkron sonuç ({}) sipariş durumuna işlenmedi; ödeme olayı uyarıyı açar",
+                    order.getId(), outcome.getStatus());
+            return;
+        }
+        applyAttemptResult(payment, order, decision.status() == PAID ? "SUCCEEDED" : "VERIFYING");
     }
 
     private static StartPayment startPayment(Order order, User user, String email, String identityNumber,

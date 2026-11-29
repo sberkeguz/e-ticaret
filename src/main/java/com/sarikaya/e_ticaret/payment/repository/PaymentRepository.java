@@ -44,4 +44,12 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("select p.order.id from Payment p where p.order.id in :orderIds and p.status = :status")
     List<Long> findOrderIdsWithStatus(@Param("orderIds") java.util.Collection<Long> orderIds,
                                       @Param("status") PaymentStatus status);
+
+    /**
+     * Siparişin kargo gönderisi (order_shipments satırı) var mı. Gönderi yalnız ödeme satırı kilitliyken
+     * açılır (ShipmentService.request, kilit sırası ödeme → sipariş → gönderi); bu yüzden ödeme satırını
+     * kilitlemiş çağıran için cevap işlem boyunca değişmez, gönderi satırı ayrıca kilitlenmez.
+     */
+    @Query("select count(s) > 0 from OrderShipment s where s.orderId = :orderId")
+    boolean hasShipment(@Param("orderId") Long orderId);
 }

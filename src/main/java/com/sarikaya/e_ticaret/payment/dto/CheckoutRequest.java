@@ -1,8 +1,9 @@
 package com.sarikaya.e_ticaret.payment.dto;
 
-import com.sarikaya.e_ticaret.order.dto.OrderRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -22,11 +23,13 @@ public record CheckoutRequest(
         @NotBlank @Size(max = 60) String district,
         @NotBlank @Size(max = 60) String neighborhood,
         @NotBlank @Size(max = 300) String address,
-        @NotEmpty @Size(max = 100) @Valid List<OrderRequest.Item> items,
+        @NotEmpty @Size(max = 100) @Valid List<Item> items,
         boolean forceThreeDS,
         /** Boşsa (önerilen) kart bilgisi bize gelmez: müşteri iyzico'nun ödeme formunu doldurur. */
         @Valid Card card) {
 
+    /** Sepetten gelen tek satır: ürün ve adedi (1-99). */
+    public record Item(@NotNull Long productId, @Min(1) @Max(99) int quantity) {}
 
     public record Card(
             @NotBlank(message = "Kart üzerindeki isim zorunlu.") @Size(max = 100) String holderName,

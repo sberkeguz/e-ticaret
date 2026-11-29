@@ -22,6 +22,9 @@ import com.sarikaya.e_ticaret.product.repository.ProductRepository;
 import com.sarikaya.e_ticaret.user.entity.User;
 import com.sarikaya.e_ticaret.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -44,7 +47,10 @@ class PaymentServiceTest {
     private final CartItemRepository cartItems = mock(CartItemRepository.class);
     private final IyzicoServiceClient iyzicoService = mock(IyzicoServiceClient.class);
     private final OutboxRelay outbox = mock(OutboxRelay.class);
-    private final PaymentService service = new PaymentService(orders, payments, products, users, cartItems, iyzicoService, outbox);
+    /** Sahte işlem yöneticisi: işlemin ne zaman açılıp kaydedildiğini sınamak için. */
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+    private final PaymentService service = new PaymentService(orders, payments, products, users, cartItems, iyzicoService, outbox,
+            new TransactionTemplate(transactionManager));
 
     private static final String KEY = "6f1c2a8e-3b4d-4c5e-9f00-112233445566";
     private static final UUID ATTEMPT = UUID.fromString("0b6c1f7e-1111-4222-8333-944455566677");
@@ -269,6 +275,49 @@ class PaymentServiceTest {
         assertThrows(BadRequestException.class, () -> service.completeCheckoutForm("uydurma", "form-token"));
         assertThrows(BadRequestException.class, () -> service.completeCheckoutForm(ATTEMPT.toString(), " "));
         verifyNoInteractions(iyzicoService);
+    }
+
+    @Test
+    void supersededCheckoutFormIsForwardedAndShowsPending() {
+        // Müşteri formu açık bırakıp yeni deneme başlatmış: eski denemenin kaydı artık yok.
+        UUID oldAttempt = UUID.fromString("0b6c1f7e-2222-4222-8333-944455566677");
+        when(iyzicoService.forwardSupersededCheckoutForm(oldAttempt, "old-token")).thenReturn(result("SUCCEEDED"));
+
+        assertEquals("pending", service.completeCheckoutForm(oldAttempt.toString(), "old-token"));
+
+        verify(iyzicoService, times(1)).forwardSupersededCheckoutForm(oldAttempt, "old-token");
+        verify(payments).findByAttemptIdForUpdate(oldAttempt);
+        verifyNoMoreInteractions(payments);
+        verifyNoInteractions(orders, products, users, cartItems, outbox);
+    }
+
+    @Test
+    void supersededCheckoutFormIsForwardedOnlyAfterTheLookupTransactionEnds() {
+        // Kayıt arayan (kilitli) işlem kaydedilip bağlantı bırakıldıktan sonra HTTP çağrısı yapılır.
+        UUID oldAttempt = UUID.fromString("0b6c1f7e-2222-4222-8333-944455566677");
+        when(iyzicoService.forwardSupersededCheckoutForm(oldAttempt, "old-token")).thenReturn(result("SUCCEEDED"));
+
+        service.completeCheckoutForm(oldAttempt.toString(), "old-token");
+
+        InOrder order = inOrder(transactionManager, payments, iyzicoService);
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(payments).findByAttemptIdForUpdate(oldAttempt);
+        order.verify(transactionManager).commit(any());
+        order.verify(iyzicoService).forwardSupersededCheckoutForm(oldAttempt, "old-token");
+    }
+
+    @Test
+    void supersededCheckoutFormStillShowsPendingWhenServiceFails() {
+        UUID oldAttempt = UUID.fromString("0b6c1f7e-2222-4222-8333-944455566677");
+        when(iyzicoService.forwardSupersededCheckoutForm(oldAttempt, "old-token"))
+                .thenThrow(new PaymentServiceUnavailableException());
+
+        assertEquals("pending", service.completeCheckoutForm(oldAttempt.toString(), "old-token"));
+
+        verify(iyzicoService, times(1)).forwardSupersededCheckoutForm(oldAttempt, "old-token");
+        verify(payments).findByAttemptIdForUpdate(oldAttempt);
+        verifyNoMoreInteractions(payments);
+        verifyNoInteractions(orders, products, users, cartItems, outbox);
     }
 
     @Test
@@ -553,6 +602,140 @@ class PaymentServiceTest {
         verifyNoInteractions(products);
     }
 
+    // Senkron yollar (3D/Form dönüşü, durum sorgusu, süre dolumu) denemenin sonucunu
+    // payment_attempt_outcomes'a yazar; olayla gelen sonuçla aynı tabloda buluşur.
+
+    @Test
+    void newTwoDAttemptBecomesTheStartedAttempt() {
+        Payment payment = pendingPayment();
+        payment.setStartedAttemptId(ATTEMPT);
+        when(payments.findByOrderIdForUpdate(42L)).thenReturn(Optional.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.getAttempt(ATTEMPT)).thenReturn(result("FAILED"));
+        when(payments.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.payExistingOrder("buyer", 42L,
+                new PayOrderRequest("buyer@example.com", "12345678901", false, card()), "127.0.0.1", KEY);
+
+        assertNotEquals(ATTEMPT, payment.getAttemptId());
+        assertEquals(payment.getAttemptId(), payment.getStartedAttemptId(),
+                "uzlaştırma beklemeye dönünce kaydı en son başlatılan denemeye döndürür");
+    }
+
+    @Test
+    void threeDSSuccessIsWrittenToAttemptOutcomes() {
+        Payment payment = pendingPayment();
+        when(payments.findByAttemptIdForUpdate(ATTEMPT)).thenReturn(Optional.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.completeThreeDS(eq(ATTEMPT), any())).thenReturn(result("SUCCEEDED"));
+
+        service.completeThreeDS(callback("success", "1"));
+
+        var outcome = payment.outcome(ATTEMPT).orElseThrow();
+        assertEquals("SUCCEEDED", outcome.getStatus());
+        assertEquals("iyzico-payment-1", outcome.getIyzicoPaymentId());
+        assertEquals(new BigDecimal("25.00"), outcome.getAmount());
+        assertNull(outcome.getLastSequence(), "senkron sonucun sırası yok; olayın sırası sonra yazılır");
+    }
+
+    @Test
+    void threeDSDeclineIsWrittenToAttemptOutcomes() {
+        Payment payment = pendingPayment();
+        when(payments.findByAttemptIdForUpdate(ATTEMPT)).thenReturn(Optional.of(payment));
+        when(iyzicoService.completeThreeDS(eq(ATTEMPT), any())).thenReturn(result("FAILED"));
+
+        assertEquals("declined", service.completeThreeDS(callback("failure", "0")));
+
+        assertEquals("FAILED", payment.outcome(ATTEMPT).orElseThrow().getStatus());
+        assertEquals(PaymentStatus.PENDING, payment.getStatus());
+    }
+
+    @Test
+    void checkoutFormVerifyingIsWrittenToAttemptOutcomes() {
+        Payment payment = pendingPayment();
+        when(payments.findByAttemptIdForUpdate(ATTEMPT)).thenReturn(Optional.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.completeCheckoutForm(ATTEMPT, "form-token")).thenReturn(result("VERIFYING"));
+
+        service.completeCheckoutForm(ATTEMPT.toString(), "form-token");
+
+        assertEquals(PaymentStatus.REVIEW, payment.getStatus());
+        assertEquals("VERIFYING", payment.outcome(ATTEMPT).orElseThrow().getStatus());
+    }
+
+    @Test
+    void statusQuerySuccessIsWrittenToAttemptOutcomes() {
+        Payment payment = pendingPayment();
+        when(payments.findByOrderIdForUpdate(42L)).thenReturn(Optional.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.getAttempt(ATTEMPT)).thenReturn(result("SUCCEEDED"));
+
+        service.paymentStatus("buyer", 42L);
+
+        assertEquals("SUCCEEDED", payment.outcome(ATTEMPT).orElseThrow().getStatus());
+    }
+
+    @Test
+    void expiryThatFindsMoneyTakenWritesAttemptOutcome() {
+        Payment payment = pendingPayment();
+        when(payments.findTop100ByStatusAndReservationStartedAtBeforeOrderByReservationStartedAtAsc(eq(PaymentStatus.PENDING), any()))
+                .thenReturn(List.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.getAttempt(ATTEMPT)).thenReturn(result("SUCCEEDED"));
+
+        service.expireReservations();
+
+        assertEquals("SUCCEEDED", payment.outcome(ATTEMPT).orElseThrow().getStatus());
+    }
+
+    @Test
+    void threeDSSuccessOnShippedOrderDoesNotMoveOrderBack() {
+        // Eski veri: sipariş kargoda ama ödeme kaydı beklemede. Sipariş durumu geri alınmaz; sonuç tabloya
+        // yazılır, olay geldiğinde uzlaştırma parayı admin uyarısıyla bildirir.
+        Payment payment = pendingPayment();
+        payment.getOrder().setStatus(OrderStatus.SHIPPED);
+        when(payments.findByAttemptIdForUpdate(ATTEMPT)).thenReturn(Optional.of(payment));
+        when(payments.hasShipment(42L)).thenReturn(true);
+        when(iyzicoService.completeThreeDS(eq(ATTEMPT), any())).thenReturn(result("SUCCEEDED"));
+
+        service.completeThreeDS(callback("success", "1"));
+
+        assertEquals(OrderStatus.SHIPPED, payment.getOrder().getStatus());
+        assertEquals(PaymentStatus.PENDING, payment.getStatus());
+        assertEquals("SUCCEEDED", payment.outcome(ATTEMPT).orElseThrow().getStatus());
+        verify(cartItems, never()).deleteAll(any());
+    }
+
+    @Test
+    void expiryNeverExpiresAnOrderThatHasAShipment() {
+        // Eski veri: sipariş kargoda ama ödeme kaydı beklemede. Süre dolumu ne kaydı ne siparişi düşürür.
+        Payment payment = pendingPayment();
+        payment.getOrder().setStatus(OrderStatus.SHIPPED);
+        when(payments.findTop100ByStatusAndReservationStartedAtBeforeOrderByReservationStartedAtAsc(eq(PaymentStatus.PENDING), any()))
+                .thenReturn(List.of(payment));
+        when(payments.hasShipment(42L)).thenReturn(true);
+        when(iyzicoService.getAttempt(ATTEMPT)).thenReturn(result("FAILED"));
+
+        assertEquals(0, service.expireReservations());
+
+        assertEquals(PaymentStatus.PENDING, payment.getStatus());
+        assertEquals(OrderStatus.SHIPPED, payment.getOrder().getStatus());
+        verifyNoInteractions(products);
+    }
+
+    @Test
+    void threeDSResultStoresIyzicoPaymentIdOnTheRecordLikeTheFormPath() {
+        Payment payment = pendingPayment();
+        payment.setToken(null);
+        when(payments.findByAttemptIdForUpdate(ATTEMPT)).thenReturn(Optional.of(payment));
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(payment.getOrder().getUser()));
+        when(iyzicoService.completeThreeDS(eq(ATTEMPT), any())).thenReturn(result("SUCCEEDED"));
+
+        service.completeThreeDS(callback("success", "1"));
+
+        assertEquals("iyzico-payment-1", payment.getToken(), "iade gerekirse doğru iyzico ödemesi bulunmalı");
+    }
+
     private static IyzicoServiceClient.AttemptResult result(String status) {
         return new IyzicoServiceClient.AttemptResult(ATTEMPT, 42L, status, "iyzico-payment-1", null, "t", null, null);
     }
@@ -602,7 +785,7 @@ class PaymentServiceTest {
         return new CheckoutRequest(
                 "Test", "Buyer", "05551234567", "buyer@example.com", "12345678901",
                 "Istanbul", "Kadikoy", "Moda", "Test adres",
-                List.of(new com.sarikaya.e_ticaret.order.dto.OrderRequest.Item(4L, quantity)),
+                List.of(new CheckoutRequest.Item(4L, quantity)),
                 threeDS, card());
     }
 
@@ -610,7 +793,7 @@ class PaymentServiceTest {
         return new CheckoutRequest(
                 "Test", "Buyer", "05551234567", "buyer@example.com", "12345678901",
                 "Istanbul", "Kadikoy", "Moda", "Test adres",
-                List.of(new com.sarikaya.e_ticaret.order.dto.OrderRequest.Item(4L, quantity)),
+                List.of(new CheckoutRequest.Item(4L, quantity)),
                 false, null);
     }
 

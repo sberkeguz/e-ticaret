@@ -3,7 +3,6 @@ package com.sarikaya.e_ticaret.payment.service;
 import com.sarikaya.e_ticaret.cart.entity.CartItem;
 import com.sarikaya.e_ticaret.cart.repository.CartItemRepository;
 import com.sarikaya.e_ticaret.exception.BadRequestException;
-import com.sarikaya.e_ticaret.order.dto.OrderRequest;
 import com.sarikaya.e_ticaret.order.repository.OrderRepository;
 import com.sarikaya.e_ticaret.payment.client.IyzicoServiceClient;
 import com.sarikaya.e_ticaret.payment.dto.CheckoutRequest;
@@ -61,7 +60,7 @@ class PaymentConcurrencyTest {
         cartItems.saveAndFlush(cartItem);
         CheckoutRequest request = new CheckoutRequest("Test", "Buyer", "05551234567",
                 "test@example.com", "11111111111", "Istanbul", "Kadikoy", "Moda", "Test",
-                List.of(new OrderRequest.Item(product.getId(), 1)), true,
+                List.of(new CheckoutRequest.Item(product.getId(), 1)), true,
                 new CheckoutRequest.Card("Test Buyer", "5528790000000008", "12", "2030", "123"));
         CountDownLatch providerStarted = new CountDownLatch(1);
         CountDownLatch releaseProvider = new CountDownLatch(1);

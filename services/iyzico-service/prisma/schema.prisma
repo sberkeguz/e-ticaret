@@ -42,6 +42,12 @@ model PaymentAttempt {
   failureReason   String?              @map("failure_reason") @db.VarChar(500)
   /// iyzico Ödeme Formu token'ı (kartsız akış); doluysa deneme form ile ödeniyor demektir
   checkoutToken   String?              @unique(map: "uq_attempt_checkout_token") @map("checkout_token") @db.VarChar(100)
+  /// Doluysa FAILED ama hâlâ ödenebilir olabilecek Ödeme Formu: mutabakat iyzico'ya sormaya devam eder.
+  /// Kısmi indeks (ix_attempt_form_watch, form_watch_checked_at üzerinde) migration'da tanımlı.
+  formWatchUntil  DateTime?            @map("form_watch_until") @db.Timestamptz(3)
+  /// Mutabakatın izlenen formu en son sorduğu an (NULL: hiç sorulmadı). Sorgu sırası buna göredir
+  /// (dönüşümlü): sonucu kesinleşmeyen eski formlar yenileri aç bırakmaz.
+  formWatchCheckedAt DateTime?         @map("form_watch_checked_at") @db.Timestamptz(3)
   /// W3C trace id; loglarda bu numarayla aranır
   traceId         String               @map("trace_id") @db.VarChar(32)
   createdAt       DateTime             @map("created_at") @db.Timestamptz(3)

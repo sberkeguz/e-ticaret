@@ -50,6 +50,11 @@ if (DockerReady) {
 # 2) Konteynerler (postgres, rabbitmq, iyzico-service, backend, frontend, pgadmin, grafana)
 Step "Konteynerler başlatılıyor"
 Set-Location $Project
+# Önce imajlar güncel koddan derlenir (değişmeyenler önbellekten saniyeler içinde geçer). Derleme düşerse
+# eski imajla açılmaz: eski backend ile yeni iyzico-service birlikte çalışırsa ödeme olayları kaybolabilir.
+Write-Host "    İmajlar derleniyor (kod değiştiyse birkaç dakika sürebilir)..."
+docker compose build
+if ($LASTEXITCODE -ne 0) { Fail "İmaj derlemesi başarısız; eski imajla başlatılmadı. İnternet bağlantısını kontrol edip tekrar deneyin." }
 docker compose up -d
 if ($LASTEXITCODE -ne 0) { Fail "docker compose up başarısız." }
 

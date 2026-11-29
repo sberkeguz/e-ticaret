@@ -23,6 +23,15 @@ const EVENTS: Partial<Record<AttemptStatus, { type: string; routingKey: string }
   REFUNDED: { type: "PaymentRefunded", routingKey: "payment.refunded" },
 };
 
+/**
+ * Durumdan bağımsız olay: bu denemeden para çekildi (ya da ödeme numaralı belirsiz cevapla çekilmiş
+ * olabilir) ama siparişin başka aktif/başarılı ödemesi olduğu için deneme SUCCEEDED/VERIFYING
+ * yapılamadı; deneme FAILED kalır. "Ödenmedi" ANLAMINA GELMEZ: para siparişe sayılmaz, admin incelemeli.
+ * Zarf diğer olaylarla aynıdır; data.status "EXTRA_CHARGED" taşınır (denemenin veritabanındaki durumu değil).
+ */
+export const EXTRA_CHARGED_EVENT = { type: "PaymentExtraCharged", routingKey: "payment.extra_charged" } as const;
+export const EXTRA_CHARGED_STATUS = "EXTRA_CHARGED";
+
 export interface PaymentEvent {
   messageId: string;
   type: string;
@@ -37,7 +46,8 @@ export interface PaymentEvent {
   data: {
     attemptId: string;
     orderId: number;
-    status: AttemptStatus;
+    /** Denemenin durumu; PaymentExtraCharged'da "EXTRA_CHARGED" (bkz. EXTRA_CHARGED_EVENT). */
+    status: AttemptStatus | typeof EXTRA_CHARGED_STATUS;
     /** "12.50" gibi; para float ile taşınmaz */
     amount: string;
     currency: string;
@@ -53,6 +63,16 @@ export function outboxRowFor(attempt: PaymentAttempt, sequence: number): Prisma.
   if (!event) {
     return null;
   }
+  return buildRow(attempt, sequence, event, attempt.status);
+}
+
+/** PaymentExtraCharged outbox satırı: denemenin alanları, durum yerine "EXTRA_CHARGED". */
+export function extraChargedOutboxRow(attempt: PaymentAttempt, sequence: number): Prisma.OutboxMessageCreateInput {
+  return buildRow(attempt, sequence, EXTRA_CHARGED_EVENT, EXTRA_CHARGED_STATUS);
+}
+
+function buildRow(attempt: PaymentAttempt, sequence: number, event: { type: string; routingKey: string },
+                  status: PaymentEvent["data"]["status"]): Prisma.OutboxMessageCreateInput {
   const messageId = randomUUID();
   const now = new Date();
   const payload: PaymentEvent = {
@@ -65,7 +85,7 @@ export function outboxRowFor(attempt: PaymentAttempt, sequence: number): Prisma.
     data: {
       attemptId: attempt.id,
       orderId: Number(attempt.orderId),
-      status: attempt.status,
+      status,
       amount: attempt.amount.toFixed(2),
       currency: attempt.currency,
       threeDS: attempt.threeDS,

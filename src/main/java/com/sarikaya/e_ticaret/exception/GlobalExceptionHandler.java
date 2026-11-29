@@ -1,6 +1,7 @@
 package com.sarikaya.e_ticaret.exception;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -18,6 +19,7 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
+import java.util.Set;
 
 // Controller'lardan fırlatılan hataları yakalayıp uygun HTTP cevabına çevirir.
 @Slf4j
@@ -80,10 +82,17 @@ public class GlobalExceptionHandler {
                 "Zorunlu istek başlığı eksik: " + e.getHeaderName() + ".");
     }
 
+    // 405: HTTP kuralı gereği Allow başlığı, bu adresin kabul ettiği yöntemleri (ör. "GET") listeler.
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiError> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
-        return build(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
-                "Bu istek yöntemi bu adres için desteklenmiyor.");
+        HttpStatus status = HttpStatus.METHOD_NOT_ALLOWED;
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        Set<HttpMethod> supported = e.getSupportedHttpMethods();
+        if (supported != null && !supported.isEmpty()) {
+            response.allow(supported.toArray(new HttpMethod[0]));
+        }
+        return response.body(new ApiError(status.value(), "METHOD_NOT_ALLOWED",
+                "Bu istek yöntemi bu adres için desteklenmiyor.", Instant.now()));
     }
 
     // Metot seviyesinde yetki hatası (@PreAuthorize) -> 403

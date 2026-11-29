@@ -3,7 +3,10 @@ WORKDIR /app
 
 COPY pom.xml .
 COPY src ./src
-RUN mvn -B -DskipTests package
+# Maven deposu derlemeler arasında önbellekte tutulur: her derleme bağımlılıkları baştan indirmez. İndirme
+# ağ yüzünden yarıda kalırsa iki kez daha denenir; inenler önbellekte kaldığı için tekrar kısa sürer.
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -DskipTests package || mvn -B -DskipTests package || mvn -B -DskipTests package
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app

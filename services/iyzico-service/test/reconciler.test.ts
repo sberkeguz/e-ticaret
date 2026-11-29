@@ -135,6 +135,46 @@ describe("mutabakat işi", () => {
     expect(await statusOf(id)).toBe("SUCCEEDED");
   });
 
+  it("izlenen eski form, kesin \"kayıt yok\" cevabı alınmadan bırakılmaz (süre sınırı yok)", async () => {
+    const orderId = newOrderId();
+    const form = await store.create({
+      orderId, idempotencyKey: newKey(), requestHash: "r".repeat(64), amount: "10.00", threeDS: true, traceId: TRACE,
+    });
+    await store.move(form.id, "CREATED", { to: "SENT", note: "test" });
+    await store.move(form.id, "SENT", { to: "AWAITING_3DS", note: "test", checkoutToken: `cf-${form.id}` });
+    // Yeni deneme, sorulup "doldurulmamış" bulunan formu değiştirir: form FAILED olur ve izlenir.
+    const replacement = await store.create({
+      orderId, idempotencyKey: newKey(), requestHash: "r".repeat(64), amount: "10.00", threeDS: true, traceId: TRACE,
+    }, [form.id]);
+    expect((await store.get(form.id)).formWatchUntil).not.toBeNull();
+    await db.$executeRaw`UPDATE "iyzico"."payment_attempts" SET form_watch_until = now() - interval '2 hours' WHERE id = ${form.id}::uuid`;
+
+    iyzico.checkoutFormUnreachable = true;
+    await reconciler.runOnce();
+    expect((await store.get(form.id)).formWatchUntil).not.toBeNull();
+
+    iyzico.checkoutFormUnreachable = false;
+    iyzico.checkoutFormResult = "UNCERTAIN";
+    iyzico.inquiryUnreachable = true;
+    await reconciler.runOnce();
+    expect((await store.get(form.id)).formWatchUntil).not.toBeNull();
+
+    iyzico.inquiryUnreachable = false;
+    iyzico.inquiryResult = "UNCERTAIN"; // paymentId'li belirsiz: para çekilmiş olabilir
+    await reconciler.runOnce();
+    // Yeni deneme hâlâ aktif: "tek aktif deneme" kuralı VERIFYING'e izin vermez; form FAILED kalır,
+    // PaymentExtraCharged yayınlanır ve izleme sürer.
+    expect((await store.get(form.id)).status).toBe("FAILED");
+    expect((await store.get(form.id)).formWatchUntil).not.toBeNull();
+
+    await store.move(replacement.id, "CREATED", { to: "FAILED", note: "test" });
+    await reconciler.runOnce();
+    const verifying = await store.get(form.id);
+    expect(verifying.status).toBe("VERIFYING");
+    // Engelli turda PaymentExtraCharged bir kez yayınlandı (siparişe sayılamayan olası çekim), sonra VERIFYING.
+    expect(await eventTypes(form.id)).toEqual(["PaymentFailed", "PaymentExtraCharged", "PaymentVerifying"]);
+  });
+
   /** Denemeyi verilen durumlardan geçirip son durumda bırakır ve "dakikalar önce" yapılmış gibi eskitir. */
   async function attemptIn(path: AttemptStatus[], options: { minutesAgo: number; threeDS?: boolean }): Promise<string> {
     const attempt = await store.create({

@@ -39,7 +39,9 @@ public class AdminPaymentAlertController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void resolve(@PathVariable Long id) {
-        PaymentAlert alert = alerts.findById(id).orElseThrow(() -> new ResourceNotFoundException("Uyarı bulunamadı."));
+        // Kilitli okuma: sistem aynı uyarıyı o anda kapatıyor/yeniden açıyorsa onun işlemi bitince güncel hali
+        // okunur; zaten kapanmışsa (ör. sistem kapattı, autoResolved) dokunulmaz. Yalnız bu satır kilitlenir.
+        PaymentAlert alert = alerts.findByIdForUpdate(id).orElseThrow(() -> new ResourceNotFoundException("Uyarı bulunamadı."));
         if (alert.getResolvedAt() == null) {
             alert.setResolvedAt(Instant.now());
         }

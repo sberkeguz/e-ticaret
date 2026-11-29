@@ -46,7 +46,12 @@ export class BasketItemDto {
   @Transform(toMoneyText) @Matches(POSITIVE_MONEY, { message: "price geçersiz tutar" }) price!: string;
 }
 
-/** Kart bilgisi yalnızca bellekte yaşar: iyzico'ya iletilir, yazılmaz, loglanmaz. */
+/**
+ * Kart bilgisi. Bu servis kartı veritabanına yazmaz ve loglamaz; yalnız iyzico'ya iletir (istek
+ * özetine yalnız son 4 hane girer). HTTP yolunda kart istek süresince bellekte yaşar. 2D kuyruk
+ * yolunda ise kart RabbitMQ mesajının içinde şifresiz gelir ve mesaj onaylanana (ack) kadar kuyrukta
+ * durur; hata olursa mesaj kartla birlikte kuyruğa geri döner (şirket kararı, bkz. ChargeRequestsConsumer).
+ */
 export class CardDto {
   @IsString() @IsNotEmpty() @MaxLength(100) holderName!: string;
   @Matches(/^\d{15,19}$/) number!: string;

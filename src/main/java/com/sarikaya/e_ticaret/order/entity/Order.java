@@ -36,7 +36,7 @@ public class Order {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
-    private OrderStatus status = OrderStatus.PREPARING;
+    private OrderStatus status = OrderStatus.PAYMENT_PENDING;
 
     @Column(nullable = false)
     private Instant createdAt = Instant.now();

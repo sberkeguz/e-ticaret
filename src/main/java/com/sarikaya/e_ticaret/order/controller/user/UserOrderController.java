@@ -1,18 +1,19 @@
 package com.sarikaya.e_ticaret.order.controller.user;
 
 import com.sarikaya.e_ticaret.order.dto.OrderDetailResponse;
-import com.sarikaya.e_ticaret.order.dto.OrderRequest;
 import com.sarikaya.e_ticaret.order.dto.OrderResponse;
 import com.sarikaya.e_ticaret.order.service.OrderDetailService;
 import com.sarikaya.e_ticaret.order.service.OrderService;
 import com.sarikaya.e_ticaret.shipment.service.ShipmentViews;
-import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * Kullanıcının kendi siparişleri: yalnızca okuma. Sipariş açmanın tek yolu ödeme akışıdır
+ * (PaymentService.checkout); burada POST ucu yoktur, istek 405 alır.
+ */
 @RestController
 @RequestMapping("/api/orders")
 public class UserOrderController {
@@ -26,12 +27,6 @@ public class UserOrderController {
         this.orderService = orderService;
         this.orderDetailService = orderDetailService;
         this.shipmentViews = shipmentViews;
-    }
-
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public OrderResponse create(Authentication auth, @Valid @RequestBody OrderRequest request) {
-        return orderService.create(auth.getName(), request);
     }
 
     /** Kullanıcının kendi siparişleri; kargo bilgisi yalnız takip edilebilir gönderide dolu (yoksa null). */

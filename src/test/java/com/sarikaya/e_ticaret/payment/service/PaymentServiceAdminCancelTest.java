@@ -42,7 +42,9 @@ class PaymentServiceAdminCancelTest {
 
     private final PaymentService service = new PaymentService(
             orders, payments, products, users, cartItems, iyzicoService,
-            mock(com.sarikaya.e_ticaret.payment.outbox.OutboxRelay.class));
+            mock(com.sarikaya.e_ticaret.payment.outbox.OutboxRelay.class),
+            new org.springframework.transaction.support.TransactionTemplate(
+                    mock(org.springframework.transaction.PlatformTransactionManager.class)));
 
     private Order order;
     private Product product;

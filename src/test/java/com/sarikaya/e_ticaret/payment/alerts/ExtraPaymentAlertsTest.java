@@ -5,10 +5,14 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -50,6 +54,59 @@ class ExtraPaymentAlertsTest {
         extraPayments.record(payment(null), PaymentAlert.Kind.ORPHAN_PAYMENT, "Siparişsiz ödeme.");
 
         verify(alerts).save(any());
+    }
+
+    @Test
+    void countedAttemptsOpenAlertIsClosedBySystem() {
+        PaymentAlert open = new PaymentAlert();
+        when(alerts.findByAttemptId(ATTEMPT)).thenReturn(Optional.of(open));
+
+        extraPayments.resolveCounted(ATTEMPT, 42L);
+
+        assertNotNull(open.getResolvedAt());
+        assertTrue(open.isAutoResolved());
+    }
+
+    @Test
+    void adminResolvedAlertIsNotTouchedWhenAttemptIsCounted() {
+        PaymentAlert byAdmin = new PaymentAlert();
+        Instant resolved = Instant.parse("2026-11-12T10:00:00Z");
+        byAdmin.setResolvedAt(resolved);
+        when(alerts.findByAttemptId(ATTEMPT)).thenReturn(Optional.of(byAdmin));
+
+        extraPayments.resolveCounted(ATTEMPT, 42L);
+
+        assertEquals(resolved, byAdmin.getResolvedAt());
+        assertFalse(byAdmin.isAutoResolved());
+    }
+
+    @Test
+    void systemClosedAlertIsReopenedWhenAttemptIsNoLongerCounted() {
+        PaymentAlert closed = new PaymentAlert();
+        closed.setResolvedAt(Instant.parse("2026-11-12T10:00:00Z"));
+        closed.setAutoResolved(true);
+        when(alerts.existsByAttemptId(ATTEMPT)).thenReturn(true);
+        when(alerts.findByAttemptId(ATTEMPT)).thenReturn(Optional.of(closed));
+
+        extraPayments.record(payment("iyzico-1"), PaymentAlert.Kind.SECOND_PAYMENT, "İkinci ödeme.");
+
+        assertNull(closed.getResolvedAt());
+        assertFalse(closed.isAutoResolved());
+        assertEquals(PaymentAlert.Kind.SECOND_PAYMENT, closed.getKind());
+        verify(alerts, never()).save(any());
+    }
+
+    @Test
+    void adminResolvedAlertIsNotReopened() {
+        PaymentAlert byAdmin = new PaymentAlert();
+        Instant resolved = Instant.parse("2026-11-12T10:00:00Z");
+        byAdmin.setResolvedAt(resolved);
+        when(alerts.existsByAttemptId(ATTEMPT)).thenReturn(true);
+        when(alerts.findByAttemptId(ATTEMPT)).thenReturn(Optional.of(byAdmin));
+
+        extraPayments.record(payment("iyzico-1"), PaymentAlert.Kind.SECOND_PAYMENT, "İkinci ödeme.");
+
+        assertEquals(resolved, byAdmin.getResolvedAt());
     }
 
     private static PaymentEvent.Data payment(String iyzicoPaymentId) {

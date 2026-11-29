@@ -22,6 +22,12 @@ export class FakeIyzicoGateway extends IyzicoGateway {
   checkoutFormRetrieves = 0;
   /** Ödeme Formu sorgusunun sonucu */
   checkoutFormResult: ChargeResult = "PAID";
+  /** true: UNCERTAIN form sonucu paymentId ile gelir (ör. fraud incelemesi); false: paymentId yok (form doldurulmadı). */
+  uncertainFormHasPaymentId = false;
+  /** true: form sorgusunda iyzico'ya bağlanılamaz. */
+  checkoutFormUnreachable = false;
+  /** true: inquire() sırasında iyzico'ya bağlanılamaz. */
+  inquiryUnreachable = false;
   threeDSCompletions = 0;
   inquiries = 0;
   refunds = 0;
@@ -72,10 +78,18 @@ export class FakeIyzicoGateway extends IyzicoGateway {
   }
 
   async retrieveCheckoutForm(expected: Expected, _token: string): Promise<ChargeOutcome> {
+    if (this.checkoutFormUnreachable) {
+      throw new ProviderNotReachedError("connect ECONNREFUSED 127.0.0.1:443");
+    }
     this.checkoutFormRetrieves++;
     await this.pause();
-    const paid = this.checkoutFormResult !== "DECLINED";
-    return { result: this.checkoutFormResult, iyzicoPaymentId: paid ? `cf-pay-${expected.attemptId}` : null, message: paid ? null : "Kart reddedildi" };
+    const result = this.checkoutFormResult;
+    const hasPaymentId = result === "PAID" || result === "DECLINED" || (result === "UNCERTAIN" && this.uncertainFormHasPaymentId);
+    return {
+      result,
+      iyzicoPaymentId: hasPaymentId ? `cf-pay-${expected.attemptId}` : null,
+      message: result === "PAID" ? null : result === "DECLINED" ? "Kart reddedildi" : "test: form sonucu belirsiz",
+    };
   }
 
   async completeThreeDS(_expected: Expected, iyzicoPaymentId: string): Promise<ChargeOutcome> {
@@ -85,8 +99,12 @@ export class FakeIyzicoGateway extends IyzicoGateway {
   }
 
   async inquire(expected: Expected, iyzicoPaymentId: string | null): Promise<ChargeOutcome> {
+    if (this.inquiryUnreachable) {
+      throw new ProviderNotReachedError("connect ECONNREFUSED 127.0.0.1:443");
+    }
     this.inquiries++;
-    return { result: this.inquiryResult, iyzicoPaymentId: iyzicoPaymentId ?? `pay-${expected.attemptId}`, message: "test sorgusu" };
+    const found = this.inquiryResult !== "NOT_FOUND";
+    return { result: this.inquiryResult, iyzicoPaymentId: found ? iyzicoPaymentId ?? `pay-${expected.attemptId}` : null, message: "test sorgusu" };
   }
 
   async refund(): Promise<RefundOutcome> {

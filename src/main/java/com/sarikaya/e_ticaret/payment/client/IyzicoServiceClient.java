@@ -6,6 +6,7 @@ import com.sarikaya.e_ticaret.exception.NotRefundableException;
 import com.sarikaya.e_ticaret.exception.PaymentServiceUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -24,24 +25,42 @@ import java.util.function.Supplier;
 
 /**
  * IyzicoService'e senkron HTTP istemcisi. Backend iyzico ile artık doğrudan konuşmaz.
- * Kart bilgisi yalnızca bu isteğin gövdesinde geçer; hiçbir yere yazılmaz.
+ * Bu istemciden kart yalnızca 3D ödemede (startPayment gövdesinde) geçer ve backend'de hiçbir yere
+ * yazılmaz, loglanmaz. 2D ödeme bu istemciyi kullanmaz: kart outbox ve RabbitMQ ile gider (bkz.
+ * PaymentService.requestTwoDCharge, OutboxRelay). Ödeme Formu'nda kart backend'e hiç gelmez.
  */
 @Component
 public class IyzicoServiceClient {
     private static final Logger log = LoggerFactory.getLogger(IyzicoServiceClient.class);
 
     private final RestClient http;
+    private final RestClient supersededHttp;
 
+    @Autowired
     public IyzicoServiceClient(
             @Value("${iyzico-service.url:http://localhost:8081}") String baseUrl,
             @Value("${iyzico-service.token:}") String token,
             RestClient.Builder builder) {
+        this(baseUrl, token, builder, Duration.ofSeconds(180), Duration.ofSeconds(10));
+    }
+
+    /**
+     * readTimeout: tüm çağrılar (iyzico'nun kendi zaman aşımı 140 sn; servis cevabını beklerken ondan
+     * önce vazgeçmeyelim). supersededReadTimeout: yalnızca forwardSupersededCheckoutForm.
+     */
+    IyzicoServiceClient(String baseUrl, String token, RestClient.Builder builder,
+                        Duration readTimeout, Duration supersededReadTimeout) {
+        // Spring'in hazır builder'ı izleme (traceparent başlığı) ve ölçümleri ekler. Builder değişken
+        // olduğundan kısa zaman aşımlı istemci kopyasından kurulur.
+        this.supersededHttp = build(builder.clone(), baseUrl, token, supersededReadTimeout);
+        this.http = build(builder, baseUrl, token, readTimeout);
+    }
+
+    private static RestClient build(RestClient.Builder builder, String baseUrl, String token, Duration readTimeout) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        // iyzico'nun kendi zaman aşımı 140 sn; servis cevabını beklerken ondan önce vazgeçmeyelim.
-        requestFactory.setReadTimeout(Duration.ofSeconds(180));
-        // Spring'in hazır builder'ı izleme (traceparent başlığı) ve ölçümleri ekler.
-        this.http = builder
+        requestFactory.setReadTimeout(readTimeout);
+        return builder
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory)
                 .defaultHeader("X-Internal-Token", token)
@@ -49,8 +68,9 @@ public class IyzicoServiceClient {
     }
 
     /**
-     * Ödemeyi başlatır. async = true ise (yalnızca 2D) servis iyzico'yu beklemeden 202 ile döner;
-     * sonuç RabbitMQ olayıyla gelir. Kart bilgisi yine bu senkron istekte gider, kuyruğa girmez.
+     * Ödemeyi başlatır (3D: kart bu isteğin gövdesinde gider; Ödeme Formu: kart yoktur). async = true
+     * ise servis iyzico'yu beklemeden 202 ile döner ve sonuç RabbitMQ olayıyla gelir; ancak PaymentService
+     * kartlı 2D'yi bu yoldan değil kuyruktan gönderdiği için bugün bu metodu hep async = false ile çağırır.
      */
     public AttemptResult startPayment(String idempotencyKey, StartPayment request, boolean async) {
         return call(() -> http.post().uri("/payments")
@@ -75,6 +95,20 @@ public class IyzicoServiceClient {
     /** iyzico Ödeme Formu dönüşü: servis token'ı doğrular ve sonucu iyzico'ya sorar. */
     public AttemptResult completeCheckoutForm(UUID attemptId, String token) {
         return call(() -> http.post().uri("/payments/{id}/checkout-form-complete", attemptId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new CheckoutFormCallback(token))
+                .retrieve()
+                .body(AttemptResult.class));
+    }
+
+    /**
+     * Kaydı bizde bulunmayan (yerine yenisi gelmiş ya da uydurma) deneme için Ödeme Formu dönüşünü
+     * iyzico-service'e iletir. Uç herkese açık olduğundan kısa okuma zaman aşımıyla (varsayılan 10 sn)
+     * çalışır; süre dolarsa PaymentServiceUnavailableException fırlar. İstek gövdesi completeCheckoutForm
+     * ile aynıdır.
+     */
+    public AttemptResult forwardSupersededCheckoutForm(UUID attemptId, String token) {
+        return call(() -> supersededHttp.post().uri("/payments/{id}/checkout-form-complete", attemptId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new CheckoutFormCallback(token))
                 .retrieve()

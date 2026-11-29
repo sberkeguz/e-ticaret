@@ -34,6 +34,10 @@ export interface ChargeRequested {
  *  - Süresi geçmiş istek iyzico'ya gönderilmez, başarısız olarak yayınlanır.
  *  - Mesaj, işlem bitip sonuç veritabanına yazıldıktan sonra onaylanır (ack); arada servis düşerse mesaj
  *    kuyruğa döner ve tekrar işlenir (yine çift çekim olmaz).
+ *
+ * Kart verisi: kart, mesajın içinde (request.card) şifresiz gelir; şirket kararıyla mesaj onaylanana
+ * kadar kuyrukta kartla birlikte durur. Beklenmedik hatada mesaj nack ile KARTLA BİRLİKTE kuyruğa geri
+ * döner ve tekrar işlenir. Bu servis kartı veritabanına yazmaz, loglamaz; yalnız iyzico'ya iletir.
  */
 @Injectable()
 export class ChargeRequestsConsumer implements OnApplicationBootstrap, OnModuleDestroy {

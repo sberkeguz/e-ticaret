@@ -124,6 +124,36 @@ groups:
               expression: B
               conditions: [ { evaluator: { type: gt, params: [ 0 ] } } ]
 
+      - uid: eticaret-form-izleme-gecikti
+        title: Ödeme formunun sonucu 1 saattir belirsiz
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: Süresi dolalı 1 saatten fazla olan izlenen ödeme formlarının sonucu hâlâ belli değil; müşteri ödemiş olabilir.
+          description: iyzico panelinden ilgili ödemeyi kontrol edin; para çekildiyse siparişi ve uyarıları inceleyin.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # OTLP adı sonek alabilir (birim/ratio); ad kalıbı bu yüzden gevşek tutuldu.
+              expr: max({__name__=~"iyzico_form_watch_overdue.*", job="iyzico-service"}) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN } }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [ { evaluator: { type: gt, params: [ 0 ] } } ]
+
       - uid: eticaret-odeme-uyarisi
         title: Kapatılmamış ödeme uyarısı var
         condition: C

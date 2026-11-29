@@ -205,7 +205,10 @@ class PaymentEventHandlerTest {
         assertEquals(com.sarikaya.e_ticaret.order.entity.OrderStatus.PAYMENT_PENDING, payment.getOrder().getStatus());
         assertEquals(7L, payment.getLastEventSequence());
         assertEquals(clock.instant(), payment.getReservationStartedAt(), "müşteriye tekrar denemek için tam süre verilir");
-        verifyNoInteractions(paymentService, extraPayments);
+        verifyNoInteractions(paymentService);
+        // iyzico-service bu FAILED'ı "belirli süre iyzico'da kayıt yok" çıkarımıyla da verir; para çekilmediğinin
+        // kesin kanıtı değildir. Doğrulanan deneme sayılmıyorsa admin'e tek uyarı açılır (fazla uyarı > kayıp para).
+        verify(extraPayments).record(any(), eq(PaymentAlert.Kind.SECOND_PAYMENT), anyString());
     }
 
     @Test
@@ -256,13 +259,20 @@ class PaymentEventHandlerTest {
         assertEquals("REQUESTED", payment.getLastAttemptStatus());
     }
 
+    /**
+     * Tanınmayan durum (ör. iyzico-service'in yeni sürümü) para izi taşıyabilir: "işlendi" yazılıp atılmaz,
+     * tekrar denenmeden DLQ'ya gider (kalıcı hata). Mesaj işlenmiş sayılmaz; DLQ'dan yeniden gönderilince
+     * (backend o durumu tanıdıktan sonra) işlenebilir. Hata metninde yalnız durum ve mesaj numarası vardır.
+     */
     @Test
-    void unknownStatusFromNewerVersionIsIgnored() {
-        allowProcessing();
+    void unknownStatusFromNewerVersionGoesToDeadLetterWithoutBeingMarkedProcessed() {
+        PaymentEventException failure = assertThrows(PaymentEventException.class,
+                () -> handler().handle("m-1", event("SOMETHING_NEW", ATTEMPT)));
 
-        handler().handle("m-1", event("SOMETHING_NEW", ATTEMPT));
-
-        verifyNoInteractions(payments, paymentService, extraPayments);
+        assertFalse(failure.retryable());
+        assertTrue(failure.getMessage().contains("SOMETHING_NEW") && failure.getMessage().contains("m-1"));
+        assertFalse(failure.getMessage().contains(ATTEMPT.toString()), "olay içeriği hata metnine girmez");
+        verifyNoInteractions(processed, payments, paymentService, extraPayments);
     }
 
     @Test
