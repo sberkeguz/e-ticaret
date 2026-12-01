@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { addToCart, getCart, removeFromCart, setQuantity, type CartProduct } from "../cart";
 import type { MouseEvent } from "react";
+import useLoginGate from "../useLoginGate";
 
 const quantityOf = (id: number): number => getCart().find((item) => item.id === id)?.quantity ?? 0;
 
@@ -12,6 +13,7 @@ interface AddToCartProps {
 export default function AddToCart({ product, className = "button button-quiet" }: AddToCartProps) {
     const [quantity, setQty] = useState(() => quantityOf(product.id));
     const stock = Number(product.stock ?? 0);
+    const requireLogin = useLoginGate();
 
     useEffect(() => {
         const refresh = () => setQty(quantityOf(product.id));
@@ -20,9 +22,10 @@ export default function AddToCart({ product, className = "button button-quiet" }
         return () => window.removeEventListener("cart-changed", refresh);
     }, [product.id]);
 
+    // Sepet yalnızca girişte kullanılır: misafir giriş sayfasına gider, girişten sonra buraya döner.
     const stop = (handler: () => void) => (event: MouseEvent) => {
         event.stopPropagation();
-        handler();
+        requireLogin(handler);
     };
 
     if (quantity > 0) {

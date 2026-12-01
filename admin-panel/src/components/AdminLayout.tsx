@@ -20,7 +20,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     const logout = async () => {
         await logoutSession();
         clearSessionStorage();
-        void navigate("/login");
+        // Çıkıştan sonra mağaza misafir olarak açılır.
+        void navigate("/home");
     };
 
     return (

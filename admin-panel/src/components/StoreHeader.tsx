@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { SessionEndedError } from "../api";
 import { cartCount, syncCart } from "../cart";
 import { clearSessionStorage } from "../favorites";
-import { logoutSession } from "../session";
+import { loginPath, registerPath } from "../loginRedirect";
+import { isLoggedIn, logoutSession } from "../session";
 
 interface StoreHeaderProps {
     /** Başlığın ortasındaki arama kutusu (sayfa verir). */
@@ -12,6 +14,10 @@ interface StoreHeaderProps {
 
 export default function StoreHeader({ search, syncCartOnMount = true }: StoreHeaderProps) {
     const navigate = useNavigate();
+    const location = useLocation();
+    // Misafirde menü yalnızca giriş/kayıt sunar; girişten sonra bu sayfaya dönülür.
+    const loggedIn = isLoggedIn();
+    const here = location.pathname + location.search;
     const [username, setUsername] = useState(() => localStorage.getItem("username") || "Misafir");
     const [open, setOpen] = useState(false);
     const [count, setCount] = useState(cartCount);
@@ -29,7 +35,10 @@ export default function StoreHeader({ search, syncCartOnMount = true }: StoreHea
         const handleSyncError = (event: Event) => setCartError((event as CustomEvent<{ message?: string }>).detail?.message || "Sepet sunucuyla eşitlenemedi.");
         window.addEventListener("cart-changed", updateCount);
         window.addEventListener("cart-sync-error", handleSyncError);
-        if (syncCartOnMount) syncCart().catch((error) => setCartError(error.message || "Sepet sunucuyla eşitlenemedi."));
+        // Oturum düştüyse (SessionEndedError) sayfa misafir olarak açık kalır; bu bir sepet hatası değildir.
+        if (syncCartOnMount) syncCart().catch((error) => {
+            if (!(error instanceof SessionEndedError)) setCartError(error.message || "Sepet sunucuyla eşitlenemedi.");
+        });
         return () => {
             window.removeEventListener("cart-changed", updateCount);
             window.removeEventListener("cart-sync-error", handleSyncError);
@@ -48,7 +57,9 @@ export default function StoreHeader({ search, syncCartOnMount = true }: StoreHea
     const logout = async () => {
         await logoutSession();
         clearSessionStorage();
-        void navigate("/login");
+        // Çıkıştan sonra mağaza misafir olarak açılır (zaten /home'daysa menü de kapanır).
+        setOpen(false);
+        void navigate("/home");
     };
 
     return (
@@ -75,12 +86,21 @@ export default function StoreHeader({ search, syncCartOnMount = true }: StoreHea
                             <button type="button" aria-label="Menüyü kapat" onClick={() => setOpen(false)} style={styles.closeButton}>×</button>
                         </div>
                         <Link to="/home" onClick={() => setOpen(false)} style={styles.link}>Ana sayfa</Link>
-                        <Link to="/profile" onClick={() => setOpen(false)} style={styles.link}>Profilim</Link>
-                        <Link to="/favorites" onClick={() => setOpen(false)} style={styles.link}>Favorilerim</Link>
-                        <Link to="/orders" onClick={() => setOpen(false)} style={styles.link}>Siparişlerim</Link>
-                        <Link to="/cart" onClick={() => setOpen(false)} style={styles.link}>Sepetim ({count})</Link>
-                        {isAdmin && <Link to="/admin" onClick={() => setOpen(false)} style={styles.link}>Yönetim paneli</Link>}
-                        <button type="button" onClick={logout} style={styles.logout}>Çıkış yap</button>
+                        {loggedIn ? (
+                            <>
+                                <Link to="/profile" onClick={() => setOpen(false)} style={styles.link}>Profilim</Link>
+                                <Link to="/favorites" onClick={() => setOpen(false)} style={styles.link}>Favorilerim</Link>
+                                <Link to="/orders" onClick={() => setOpen(false)} style={styles.link}>Siparişlerim</Link>
+                                <Link to="/cart" onClick={() => setOpen(false)} style={styles.link}>Sepetim ({count})</Link>
+                                {isAdmin && <Link to="/admin" onClick={() => setOpen(false)} style={styles.link}>Yönetim paneli</Link>}
+                                <button type="button" onClick={logout} style={styles.logout}>Çıkış yap</button>
+                            </>
+                        ) : (
+                            <>
+                                <Link to={loginPath(here)} onClick={() => setOpen(false)} style={styles.link}>Giriş yap</Link>
+                                <Link to={registerPath(here)} onClick={() => setOpen(false)} style={styles.link}>Hesap oluştur</Link>
+                            </>
+                        )}
                     </aside>
                 </div>
             )}

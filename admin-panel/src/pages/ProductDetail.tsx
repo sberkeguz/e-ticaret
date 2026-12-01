@@ -8,12 +8,14 @@ import AddToCart from "../components/AddToCart";
 import StoreHeader from "../components/StoreHeader";
 import StoreProduct from "../components/StoreProduct";
 import FavoriteButton from "../components/FavoriteButton";
+import useLoginGate from "../useLoginGate";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 
 export default function ProductDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
+    const requireLogin = useLoginGate();
     const [product, setProduct] = useState<ProductResponse | null>(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(true);
@@ -112,7 +114,7 @@ export default function ProductDetail() {
                             </div>
                             <div className="product-actions">
                                 <AddToCart product={product} />
-                                <button className="button button-primary" disabled={stock <= 0} onClick={() => { if (addToCart(product)) void navigate("/checkout"); }}>
+                                <button className="button button-primary" disabled={stock <= 0} onClick={() => requireLogin(() => { if (addToCart(product)) void navigate("/checkout"); })}>
                                     Hemen al
                                 </button>
                             </div>

@@ -3,6 +3,7 @@ import { addToCart } from "../cart";
 import AddToCart from "./AddToCart";
 import FavoriteButton from "./FavoriteButton";
 import type { ProductResponse } from "../types/api";
+import useLoginGate from "../useLoginGate";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 
@@ -14,6 +15,7 @@ interface StoreProductProps {
 export default function StoreProduct({ product, scrollOnOpen = false }: StoreProductProps) {
     const navigate = useNavigate();
     const quantity = Number(product.stock ?? 0);
+    const requireLogin = useLoginGate();
     return (
         // Kartın tamamı fareyle tıklanınca ürüne gider (kolaylık); klavye ve ekran okuyucu için asıl yol
         // ürün adındaki bağlantıdır. Bağlantıya ve alttaki eylem alanına (sepet, hemen al) yapılan
@@ -44,7 +46,10 @@ export default function StoreProduct({ product, scrollOnOpen = false }: StorePro
                 </div>
                 <AddToCart product={product} className="button button-quiet button-small" />
                 <button className="button button-primary button-small" disabled={quantity <= 0}
-                    onClick={(event) => { event.stopPropagation(); if (addToCart(product)) void navigate("/checkout"); }}>Hemen al</button>
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        requireLogin(() => { if (addToCart(product)) void navigate("/checkout"); });
+                    }}>Hemen al</button>
             </div>
         </article>
     );

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getFavorites } from "./favorites";
+import { isLoggedIn } from "./session";
 
 interface FavoritesState {
     ids: string[];
@@ -11,6 +12,11 @@ export default function useFavorites(): FavoritesState {
 
     useEffect(() => {
         const update = () => {
+            // Misafirin favorisi yoktur (favori eklemek girişe yönlendirir); hata da gösterilmez.
+            if (!isLoggedIn()) {
+                setState({ ids: [], error: "" });
+                return;
+            }
             try {
                 setState({ ids: getFavorites(), error: "" });
             } catch {

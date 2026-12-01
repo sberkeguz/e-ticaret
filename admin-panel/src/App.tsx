@@ -101,23 +101,9 @@ export default function App() {
                 }
             />
 
-            <Route
-                path="/home"
-                element={
-                    <ProtectedRoute>
-                        <UserHome />
-                    </ProtectedRoute>
-                }
-            />
-
-            <Route
-                path="/product/:id"
-                element={
-                    <ProtectedRoute>
-                        <ProductDetail />
-                    </ProtectedRoute>
-                }
-            />
+            {/* Mağaza vitrini ve ürün detayı misafire de açık; girişli işlemler giriş sayfasına yönlendirir. */}
+            <Route path="/home" element={<UserHome />} />
+            <Route path="/product/:id" element={<ProductDetail />} />
 
             <Route
                 path="/cart"
@@ -149,7 +135,8 @@ export default function App() {
             <Route path="/orders" element={<ProtectedRoute><MyOrders /></ProtectedRoute>} />
             <Route path="/favorites" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
 
-            <Route path="*" element={<Navigate to="/login" replace />} />
+            {/* Kök adres ve bilinmeyen adresler herkes için mağazaya gider (yönetici girişte /admin'e gider). */}
+            <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
         </Suspense>
     );

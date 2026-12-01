@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { loginPath, safeNext } from "../loginRedirect";
 import type { FormEvent } from "react";
 
 export default function Register() {
@@ -8,6 +9,9 @@ export default function Register() {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const navigate = useNavigate();
+    // Giriş sayfasından gelen dönüş yolu (?next=) girişe geri taşınır.
+    const [searchParams] = useSearchParams();
+    const next = safeNext(searchParams.get("next"));
 
     const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -24,7 +28,7 @@ export default function Register() {
                 setError(body?.message || "Kayıt başarısız.");
                 return;
             }
-            void navigate("/login");
+            void navigate(loginPath(next));
         } catch {
             setError("Sunucuya ulaşılamadı.");
         } finally {
@@ -35,9 +39,9 @@ export default function Register() {
     return (
         <main className="auth-page">
             <section className="auth-art">
-                <a className="brand-lockup" href="/register" style={{ padding: 0 }}>
+                <Link className="brand-lockup" to="/home" style={{ padding: 0 }}>
                     <span className="brand-mark">E</span><span className="brand-name">E-Ticaret</span>
-                </a>
+                </Link>
                 <div className="auth-art-content">
                     <div className="eyebrow" style={{ color: "#cfd3ff" }}>YENİ BİR BAŞLANGIÇ</div>
                     <h1>Keşiflerinize yer açın.</h1>
@@ -64,7 +68,7 @@ export default function Register() {
                             {loading ? "Hesap oluşturuluyor…" : "Hesap oluştur  →"}
                         </button>
                     </div>
-                    <p className="auth-switch">Zaten hesabınız var mı? <Link to="/login">Giriş yapın</Link></p>
+                    <p className="auth-switch">Zaten hesabınız var mı? <Link to={loginPath(next)}>Giriş yapın</Link></p>
                 </form>
             </section>
         </main>
