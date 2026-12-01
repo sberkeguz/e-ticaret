@@ -37,6 +37,8 @@ import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.IYZICO_PASSWORD;
 import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.IYZICO_USER;
 import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.PANEL_PASSWORD;
 import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.PANEL_USER;
+import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.REVIEW_AI_PASSWORD;
+import static com.sarikaya.e_ticaret.messaging.RabbitTestBroker.REVIEW_AI_USER;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *  - sertlik_*: saldırı reddedilmeli (kilit testi).
  *  - kabulEdilenRisk_*: planın bilerek bıraktığı yetki; bugünkü davranışı belgeler (yeşil). Yetki daralırsa
  *    bu testler düşer ve belge güncellenir.
+ *  - yorum_*: yorum yapay zekâsı topolojisi (init-review-ai-user.sh) ve review_ai / backend izinleri.
  */
 class RabbitPermissionsQaIntegrationTest {
     private static final byte[] CARD_COMMAND =
@@ -65,6 +68,17 @@ class RabbitPermissionsQaIntegrationTest {
     private static final Connection backend;
     private static final Connection iyzico;
     private static final Connection cargo;
+    private static final Connection reviewAi;
+
+    // Yorum yapay zekâsı topolojisi (init-review-ai-user.sh + init-app-users.sh). Backend tarafında henüz
+    // ReviewAiTopology yok; adlar plan (c) "Python servisi sözleşmesi (v1)" ile aynı.
+    private static final String REVIEWS = "reviews";
+    private static final String REVIEWS_UNROUTED = "reviews.unrouted";
+    private static final String REVIEWS_DLX = "reviews.dlx";
+    private static final String SUMMARY_REQUESTS = "review-ai.summary-requests";
+    private static final String SUMMARY_REQUESTS_DLQ = "review-ai.summary-requests.dlq";
+    private static final String REVIEW_AI_EVENTS = "backend.review-ai-events";
+    private static final String SUMMARY_COMMAND_KEY = "commands.review-summary.generate";
 
     static {
         RABBIT.start();
@@ -74,6 +88,7 @@ class RabbitPermissionsQaIntegrationTest {
             backend = connect(BACKEND_USER, BACKEND_PASSWORD);
             iyzico = connect(IYZICO_USER, IYZICO_PASSWORD);
             cargo = connect(CARGO_USER, CARGO_PASSWORD);
+            reviewAi = connect(REVIEW_AI_USER, REVIEW_AI_PASSWORD);
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -86,7 +101,7 @@ class RabbitPermissionsQaIntegrationTest {
 
     @AfterAll
     static void close() throws Exception {
-        for (Connection c : new Connection[]{admin, backend, iyzico, cargo}) {
+        for (Connection c : new Connection[]{admin, backend, iyzico, cargo, reviewAi}) {
             if (c != null && c.isOpen()) {
                 c.close();
             }
@@ -98,7 +113,8 @@ class RabbitPermissionsQaIntegrationTest {
         try (Channel ch = admin.createChannel()) {
             for (String q : new String[]{PaymentEventTopology.QUEUE, PaymentEventTopology.DEAD_LETTER_QUEUE,
                     PaymentEventTopology.CHARGE_QUEUE, PaymentEventTopology.UNROUTED_QUEUE,
-                    CargoTopology.EVENTS_QUEUE, CargoTopology.UNROUTED_QUEUE, CargoTopology.SHIPMENT_REQUESTS_QUEUE}) {
+                    CargoTopology.EVENTS_QUEUE, CargoTopology.UNROUTED_QUEUE, CargoTopology.SHIPMENT_REQUESTS_QUEUE,
+                    SUMMARY_REQUESTS, SUMMARY_REQUESTS_DLQ, REVIEW_AI_EVENTS, REVIEW_AI_EVENTS + ".dlq", REVIEWS_UNROUTED}) {
                 ch.queuePurge(q);
             }
         }
@@ -345,31 +361,43 @@ class RabbitPermissionsQaIntegrationTest {
         }
     }
 
-    // ---- Paylaşılan her ad: backend ve iyzico silemez, etkin olarak tanımlayamaz (configure ^$) -----------
+    // ---- Paylaşılan her ad: backend, iyzico ve review_ai silemez, etkin olarak tanımlayamaz (configure ^$) -----------
 
     private static final String[] SHARED_EXCHANGES = {PaymentEventTopology.EXCHANGE, PaymentEventTopology.UNROUTED_EXCHANGE,
             CargoTopology.EXCHANGE, CargoTopology.UNROUTED_EXCHANGE, CargoTopology.SHIPMENT_REQUESTS_DEAD_LETTER_EXCHANGE,
-            CargoTopology.SHIPMENT_REQUESTS_RETRY_EXCHANGE};
+            CargoTopology.SHIPMENT_REQUESTS_RETRY_EXCHANGE, REVIEWS, REVIEWS_UNROUTED, REVIEWS_DLX};
 
     private static final String[] SHARED_QUEUES = {PaymentEventTopology.QUEUE, PaymentEventTopology.DEAD_LETTER_QUEUE,
             PaymentEventTopology.retryQueue(1), PaymentEventTopology.retryQueue(2), PaymentEventTopology.retryQueue(3),
             CargoTopology.EVENTS_QUEUE, CargoTopology.EVENTS_DEAD_LETTER_QUEUE, CargoTopology.EVENTS_ROUTE.retryQueue(1),
             CargoTopology.EVENTS_ROUTE.retryQueue(2), CargoTopology.EVENTS_ROUTE.retryQueue(3),
             PaymentEventTopology.CHARGE_QUEUE, PaymentEventTopology.UNROUTED_QUEUE, CargoTopology.UNROUTED_QUEUE,
-            CargoTopology.SHIPMENT_REQUESTS_QUEUE, CargoTopology.SHIPMENT_REQUESTS_DEAD_LETTER_QUEUE};
+            CargoTopology.SHIPMENT_REQUESTS_QUEUE, CargoTopology.SHIPMENT_REQUESTS_DEAD_LETTER_QUEUE,
+            SUMMARY_REQUESTS, SUMMARY_REQUESTS_DLQ, REVIEWS_UNROUTED, REVIEW_AI_EVENTS, REVIEW_AI_EVENTS + ".dlq",
+            REVIEW_AI_EVENTS + ".retry.1", REVIEW_AI_EVENTS + ".retry.2", REVIEW_AI_EVENTS + ".retry.3"};
+
+    /** configure izni olmayan servis kullanıcıları (cargo kendi init-cargo-user.sh'sinde de ^$). */
+    private static Connection serviceConnection(String user) {
+        return switch (user) {
+            case BACKEND_USER -> backend;
+            case IYZICO_USER -> iyzico;
+            case REVIEW_AI_USER -> reviewAi;
+            default -> throw new IllegalArgumentException(user);
+        };
+    }
 
     static Stream<Arguments> userAndSharedExchange() {
-        return Stream.of(BACKEND_USER, IYZICO_USER).flatMap(user -> Arrays.stream(SHARED_EXCHANGES).map(name -> Arguments.of(user, name)));
+        return Stream.of(BACKEND_USER, IYZICO_USER, REVIEW_AI_USER).flatMap(user -> Arrays.stream(SHARED_EXCHANGES).map(name -> Arguments.of(user, name)));
     }
 
     static Stream<Arguments> userAndSharedQueue() {
-        return Stream.of(BACKEND_USER, IYZICO_USER).flatMap(user -> Arrays.stream(SHARED_QUEUES).map(name -> Arguments.of(user, name)));
+        return Stream.of(BACKEND_USER, IYZICO_USER, REVIEW_AI_USER).flatMap(user -> Arrays.stream(SHARED_QUEUES).map(name -> Arguments.of(user, name)));
     }
 
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("userAndSharedExchange")
     void sertlik_paylasilanExchangeSilinemezVeTanimlanamaz(String user, String exchange) throws Exception {
-        Connection connection = user.equals(BACKEND_USER) ? backend : iyzico;
+        Connection connection = serviceConnection(user);
         try {
             assertAccessRefused(connection, ch -> ch.exchangeDelete(exchange));
             assertAccessRefused(connection, ch -> ch.exchangeDeclare(exchange, "topic", true));
@@ -385,7 +413,7 @@ class RabbitPermissionsQaIntegrationTest {
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("userAndSharedQueue")
     void sertlik_paylasilanKuyrukSilinemezVeTanimlanamaz(String user, String queue) throws Exception {
-        Connection connection = user.equals(BACKEND_USER) ? backend : iyzico;
+        Connection connection = serviceConnection(user);
         try {
             assertAccessRefused(connection, ch -> ch.queueDelete(queue));
             assertAccessRefused(connection, ch -> ch.queueDeclare(queue, true, false, false, null));
@@ -461,6 +489,209 @@ class RabbitPermissionsQaIntegrationTest {
             assertNull(ch.basicGet(PaymentEventTopology.CHARGE_QUEUE, true));
             assertNotNull(ch.basicGet(PaymentEventTopology.UNROUTED_QUEUE, true));
         }
+    }
+
+    // ==== yorum yapay zekâsı (review_ai kullanıcısı, reviews exchange'i) =========================
+
+    /** Backend özet komutunu yayınlar; komut yalnız review-ai.summary-requests'e düşer ve review_ai okur. */
+    @Test
+    void yorum_backendOzetKomutu_reviewAiKuyruguna_ulasir() throws Exception {
+        publishConfirmed(backend, REVIEWS, SUMMARY_COMMAND_KEY, "{}".getBytes(StandardCharsets.UTF_8));
+        assertNotNull(await(reviewAi, SUMMARY_REQUESTS), "komut review_ai'ye ulaşmalı");
+        assertEquals(0, messageCount(REVIEWS_UNROUTED));
+    }
+
+    /** review_ai iki olay türünü yayınlar; ikisi de backend.review-ai-events'e düşer ve backend okur. */
+    @ParameterizedTest
+    @ValueSource(strings = {"review.summary.generated", "review.summary.failed"})
+    void yorum_reviewAiOlayi_backendKuyruguna_ulasir(String routingKey) throws Exception {
+        publishConfirmed(reviewAi, REVIEWS, routingKey, "{}".getBytes(StandardCharsets.UTF_8));
+        assertNotNull(await(backend, REVIEW_AI_EVENTS), "olay backend'e ulaşmalı");
+    }
+
+    /** Servis geçersiz komutu reject(requeue=false) ile reddeder; broker onu reviews.dlx üzerinden DLQ'ya taşır. */
+    @Test
+    void yorum_reddedilenKomut_DLQyaDuser() throws Exception {
+        publishConfirmed(backend, REVIEWS, SUMMARY_COMMAND_KEY, "bozuk".getBytes(StandardCharsets.UTF_8));
+        try (Channel ch = reviewAi.createChannel()) {
+            GetResponse got = null;
+            for (int i = 0; i < 50 && got == null; i++) {
+                got = ch.basicGet(SUMMARY_REQUESTS, false);
+                if (got == null) {
+                    Thread.sleep(100);
+                }
+            }
+            assertNotNull(got, "komut kuyrukta yok");
+            ch.basicReject(got.getEnvelope().getDeliveryTag(), false);
+        }
+        awaitMessageCount(SUMMARY_REQUESTS_DLQ, 1);
+        assertEquals(0, messageCount(SUMMARY_REQUESTS));
+    }
+
+    /** Bağı olmayan anahtar kaybolmaz: alternate-exchange ile reviews.unrouted'a düşer. */
+    @Test
+    void yorum_yonlenmeyenMesaj_reviewsUnroutedaDuser() throws Exception {
+        publishConfirmed(admin, REVIEWS, "bilinmeyen.anahtar", "{}".getBytes(StandardCharsets.UTF_8));
+        awaitMessageCount(REVIEWS_UNROUTED, 1);
+    }
+
+    /** Backend yapay zekâ sonucu uyduramaz (konu izni yalnız commands.review-summary.generate). */
+    @ParameterizedTest
+    @ValueSource(strings = {"review.summary.generated", "review.summary.failed", "commands.review.moderate", "#",
+            "commands.review-summary.generate.x"})
+    void yorum_sertlik_backendReviewsaYalnizOzetKomutuYayinlar(String routingKey) throws Exception {
+        assertAccessRefused(backend, ch -> ch.basicPublish(REVIEWS, routingKey, null, "{}".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** review_ai komut yayınlayamaz, başka olay türü uyduramaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {SUMMARY_COMMAND_KEY, "review.summary.generated.x", "review.moderation.decided", "#",
+            "payment.succeeded"})
+    void yorum_sertlik_reviewAiYalnizOzetSonucuYayinlar(String routingKey) throws Exception {
+        assertAccessRefused(reviewAi, ch -> ch.basicPublish(REVIEWS, routingKey, null, "{}".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** review_ai ödeme ve kargo exchange'lerine, varsayılan exchange'e ("" → kart kuyruğu) ve DLX'e yazamaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {PaymentEventTopology.EXCHANGE, CargoTopology.EXCHANGE, "", REVIEWS_DLX, REVIEWS_UNROUTED,
+            CargoTopology.SHIPMENT_REQUESTS_RETRY_EXCHANGE})
+    void yorum_sertlik_reviewAiBaskaExchangeYazamaz(String exchange) throws Exception {
+        String routingKey = exchange.isEmpty() ? PaymentEventTopology.CHARGE_QUEUE : "review.summary.generated";
+        assertAccessRefused(reviewAi, ch -> ch.basicPublish(exchange, routingKey, null, "{}".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** review_ai kart komutlarını, kargo komutlarını, backend olaylarını ve kendi DLQ'sunu okuyamaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {PaymentEventTopology.CHARGE_QUEUE, CargoTopology.SHIPMENT_REQUESTS_QUEUE,
+            PaymentEventTopology.QUEUE, CargoTopology.EVENTS_QUEUE, REVIEW_AI_EVENTS, SUMMARY_REQUESTS_DLQ, REVIEWS_UNROUTED})
+    void yorum_sertlik_reviewAiBaskaKuyrukOkuyamaz(String queue) throws Exception {
+        assertAccessRefused(reviewAi, ch -> ch.basicGet(queue, true));
+    }
+
+    /** review_ai kendi kuyruğunu kart komutlarına bağlayamaz (configure ^$). */
+    @Test
+    void yorum_sertlik_reviewAiBagKuramaz() throws Exception {
+        try {
+            assertAccessRefused(reviewAi, ch -> ch.queueBind(SUMMARY_REQUESTS, PaymentEventTopology.EXCHANGE,
+                    PaymentEventTopology.CHARGE_ROUTING_KEY));
+        } finally {
+            try (Channel ch = admin.createChannel()) {
+                ch.queueUnbind(SUMMARY_REQUESTS, PaymentEventTopology.EXCHANGE, PaymentEventTopology.CHARGE_ROUTING_KEY);
+            }
+        }
+    }
+
+    /** Backend yapay zekâ komut kuyruğunu okuyamaz; kendi olay kuyruğunu başka anahtara bağlayamaz. */
+    @Test
+    void yorum_sertlik_backendKomutKuyrugunuOkuyamaz_BagKuramaz() throws Exception {
+        assertAccessRefused(backend, ch -> ch.basicGet(SUMMARY_REQUESTS, true));
+        try {
+            assertAccessRefused(backend, ch -> ch.queueBind(REVIEW_AI_EVENTS, REVIEWS, "#"));
+        } finally {
+            try (Channel ch = admin.createChannel()) {
+                ch.queueUnbind(REVIEW_AI_EVENTS, REVIEWS, "#");
+            }
+        }
+    }
+
+    /** iyzico ve cargo reviews exchange'ine yazamaz, yorum kuyruklarını okuyamaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {IYZICO_USER, CARGO_USER})
+    void yorum_sertlik_digerServislerYorumKaynaklarinaErisemez(String user) throws Exception {
+        Connection connection = user.equals(IYZICO_USER) ? iyzico : cargo;
+        assertAccessRefused(connection, ch -> ch.basicPublish(REVIEWS, "review.summary.generated", null, new byte[0]));
+        assertAccessRefused(connection, ch -> ch.basicGet(SUMMARY_REQUESTS, true));
+        assertAccessRefused(connection, ch -> ch.basicGet(REVIEW_AI_EVENTS, true));
+    }
+
+    // ==== yorum_qa_*: Tester'ın ek kırma denemeleri (P11) ========================================
+
+    /**
+     * Exchange-to-exchange bağı: hedefte yazma, kaynakta okuma izni ister. review_ai'nin yazabildiği tek exchange
+     * "reviews"; okuyabildiği exchange yok. payments/cargo trafiğini reviews'a (ya da tersini) aktaramaz.
+     */
+    @ParameterizedTest
+    @MethodSource("exchangeBindAttempts")
+    void yorum_qa_exchangeBagiKurulamaz(String user, String destination, String source, String routingKey) throws Exception {
+        Connection connection = user.equals(REVIEW_AI_USER) ? reviewAi : backend;
+        try {
+            assertAccessRefused(connection, ch -> ch.exchangeBind(destination, source, routingKey));
+        } finally {
+            try (Channel ch = admin.createChannel()) {
+                ch.exchangeUnbind(destination, source, routingKey);
+            }
+        }
+    }
+
+    static Stream<Arguments> exchangeBindAttempts() {
+        return Stream.of(
+                Arguments.of(REVIEW_AI_USER, REVIEWS, PaymentEventTopology.EXCHANGE, "#"),
+                Arguments.of(REVIEW_AI_USER, REVIEWS, CargoTopology.EXCHANGE, "#"),
+                Arguments.of(REVIEW_AI_USER, REVIEWS, REVIEWS, "review.summary.#"),
+                Arguments.of(REVIEW_AI_USER, PaymentEventTopology.EXCHANGE, REVIEWS, "#"),
+                Arguments.of(REVIEW_AI_USER, REVIEWS, "amq.topic", "#"),
+                // backend payments'a yazabilir ama reviews'ı okuyamaz: komutları ödeme exchange'ine aktaramaz.
+                Arguments.of(BACKEND_USER, PaymentEventTopology.EXCHANGE, REVIEWS, "#"),
+                Arguments.of(BACKEND_USER, REVIEWS, PaymentEventTopology.EXCHANGE, "#"),
+                Arguments.of(BACKEND_USER, REVIEWS, REVIEWS_UNROUTED, "#"));
+    }
+
+    /** review_ai yerleşik exchange'lere (amq.topic vb.) de yazamaz: write ^reviews$. */
+    @ParameterizedTest
+    @ValueSource(strings = {"amq.topic", "amq.direct", "amq.fanout", "amq.headers", "amq.match", "amq.rabbitmq.trace"})
+    void yorum_qa_reviewAiYerlesikExchangelereYazamaz(String exchange) throws Exception {
+        assertAccessRefused(reviewAi, ch -> ch.basicPublish(exchange, "review.summary.generated", null, new byte[0]));
+    }
+
+    /** review_ai varsayılan exchange ile KENDİ kuyruğuna, DLQ'suna ya da backend kuyruklarına da mesaj bırakamaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {SUMMARY_REQUESTS, SUMMARY_REQUESTS_DLQ, REVIEW_AI_EVENTS, "backend.review-ai-events.retry.1"})
+    void yorum_qa_reviewAiVarsayilanExchangeIleHicbirKuyrugaYazamaz(String queue) throws Exception {
+        assertAccessRefused(reviewAi, ch -> ch.basicPublish("", queue, null, new byte[0]));
+    }
+
+    /** review_ai etiketsiz: yönetim HTTP API'sine giremez (kuyruk/kullanıcı bilgisi göremez). */
+    @Test
+    void yorum_qa_reviewAiYonetimArayuzuneGiremez() throws Exception {
+        String auth = Base64.getEncoder().encodeToString((REVIEW_AI_USER + ":" + REVIEW_AI_PASSWORD).getBytes(StandardCharsets.UTF_8));
+        for (String path : new String[]{"/api/overview", "/api/queues", "/api/users"}) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(RABBIT.getHttpUrl() + path))
+                    .header("Authorization", "Basic " + auth).GET().build();
+            try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+                int status = client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode();
+                assertEquals(401, status, path);
+            }
+        }
+    }
+
+    /**
+     * NOT (yeşil, davranışı belgeler): konu izni "$"ı sondaki satır sonundan önce de eşleşir. Ödemedeki
+     * not_satirSonluAnahtarKonuIzniniGecer_amaYonlenmez'in tersine burada bağ "review.summary.#" olduğu için
+     * "review.summary.generated\n" anahtarlı mesaj backend.review-ai-events'e ULAŞIR. Yetki yükseltmesi değil
+     * (review_ai bu olayı zaten yayınlayabilir); ama P13'te backend olay türünü yönlendirme anahtarından değil
+     * "type" özelliğinden/gövdeden almalı, anahtara güvenmemelidir.
+     */
+    @Test
+    void not_yorum_satirSonluOlayAnahtari_konuIzniniGecer_veBackendKuyruguna_ulasir() throws Exception {
+        publishConfirmed(reviewAi, REVIEWS, "review.summary.generated\n", "{}".getBytes(StandardCharsets.UTF_8));
+        GetResponse got = await(backend, REVIEW_AI_EVENTS);
+        assertNotNull(got, "satır sonlu anahtar backend kuyruğuna ulaşmadı");
+        assertEquals("review.summary.generated\n", got.getEnvelope().getRoutingKey());
+    }
+
+    /**
+     * NOT (yeşil, davranışı belgeler): RabbitMQ'da queue.purge okuma izni ister. review_ai kendi komut kuyruğunu
+     * tek komutla boşaltabilir (bekleyen bütün özet istekleri kaybolur). Okuma izni tüketim için şart; P13'te
+     * cevapsız kalan istek backend'de yeniden üretilebilir olmalı.
+     */
+    @Test
+    void not_yorum_reviewAiKendiKomutKuyrugunuBosaltabilir() throws Exception {
+        publishConfirmed(backend, REVIEWS, SUMMARY_COMMAND_KEY, "{}".getBytes(StandardCharsets.UTF_8));
+        awaitMessageCount(SUMMARY_REQUESTS, 1);
+        try (Channel ch = reviewAi.createChannel()) {
+            ch.queuePurge(SUMMARY_REQUESTS);
+        }
+        assertEquals(0, messageCount(SUMMARY_REQUESTS));
     }
 
     // ==== yardımcılar ===========================================================================

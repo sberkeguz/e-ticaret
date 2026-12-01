@@ -1,0 +1,16 @@
+{
+  "messageId": "70cf1662-0ea4-53af-be8d-382a7662889d",
+  "type": "ReviewSummaryGenerated",
+  "version": 1,
+  "occurredAt": "2026-12-01T10:16:02.481Z",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "data": {
+    "requestId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+    "productId": 42,
+    "sourceContentVersion": 17,
+    "summary": "Müşteriler ürünün tazeliğini, lezzetini ve paketlemesini övüyor. Bazı yorumlarda kargoda ezilme ve gecikme sorunu belirtiliyor.",
+    "basedOnReviewCount": 20,
+    "modelVersion": "tr-summarizer-2026.11.3",
+    "generatedAt": "2026-12-01T10:16:02.100Z"
+  }
+}

@@ -98,9 +98,38 @@
           condition: service_healthy
       restart: "no"
 
+    # Tek seferlik kurulum: yorum yapay zekâsı tarafının ortak topolojisi (reviews* exchange'leri,
+    # review-ai.summary-requests ve DLQ'su) ile review-ai-service'in kendi RabbitMQ kullanıcısı
+    # (RABBITMQ_REVIEW_AI_USER) ve dar izinleri; backend.review-ai-events grubu ve "reviews"a bağı da burada.
+    # Her "up"ta çalışır (review-ai-service "ai" profilinde olsa da). Aynı sonucu verir; silmez, boşaltmaz;
+    # ayar farkında (406) durur. Yalnız review-ai-service bunu bekler: düşerse ödeme, kargo, backend ve ön yüz
+    # yine kurulur ve başlar (yalnız yapay zekâ özeti üretilmez). Topoloji ve izinler betiğin başında.
+    rabbitmq-init-review-ai:
+      image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+      entrypoint: [ "/bin/sh", "/init/init-review-ai-user.sh" ]
+      environment:
+        RABBITMQ_ADMIN_USER: ${RABBITMQ_USER:-eticaret}
+        RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD .env dosyasinda tanimli olmali}
+        REVIEW_AI_USER: ${RABBITMQ_REVIEW_AI_USER:-review_ai}
+        # ":?" YOK: compose eksik zorunlu değişkende tüm projeyi (ödeme dahil) durdurur. Eksikse yalnız bu betik
+        # "REVIEW_AI_PASSWORD gerekli" diyerek düşer, review-ai-service başlamaz.
+        REVIEW_AI_PASSWORD: ${RABBITMQ_REVIEW_AI_PASSWORD:-}
+        # Yalnız ad çakışması kontrolü için (şifreleri bu betiğe verilmez).
+        CARGO_USER: ${RABBITMQ_CARGO_USER:-cargo}
+        BACKEND_USER: ${RABBITMQ_BACKEND_USER:-backend}
+        IYZICO_USER: ${RABBITMQ_IYZICO_USER:-iyzico}
+        PANEL_USER: ${RABBITMQ_PANEL_USER:-panel}
+      volumes:
+        - ./docker/rabbitmq/init-review-ai-user.sh:/init/init-review-ai-user.sh:ro
+      depends_on:
+        rabbitmq:
+          condition: service_healthy
+      restart: "no"
+
     # Tek seferlik kurulum: ödeme tarafının ortak topolojisi (payments*, iyzico.charge-requests, backend.*
     # kuyrukları) ile backend, iyzico-service ve panel (salt okunur) RabbitMQ kullanıcıları ve dar izinleri.
-    # rabbitmq-init'ten sonra çalışır (backend.shipment-events "cargo" exchange'ine bağlanır). Her "up"ta aynı
+    # rabbitmq-init'ten sonra çalışır (backend.shipment-events "cargo" exchange'ine bağlanır). Yorum yapay
+    # zekâsı kurulumunu (rabbitmq-init-review-ai) beklemez, onun nesnelerine dokunmaz. Her "up"ta aynı
     # sonucu verir; silmez, boşaltmaz; ayar farkında (406) durur ve servisler başlamaz. Topoloji eksik kalırsa
     # "docker compose run --rm rabbitmq-init-apps" ile yeniden kurulur. Topoloji ve izinler betiğin başında.
     rabbitmq-init-apps:
@@ -213,6 +242,52 @@
         retries: 20
         start_period: 15s
 
+    # Yorum özeti üreten yapay zekâ servisi (Python, CPU). Backend ile yalnızca RabbitMQ üzerinden konuşur
+    # (komut: review-ai.summary-requests, olaylar: reviews exchange'i). Veritabanı kullanmaz.
+    # Kodu henüz yazılmadı (services/review-ai-service/README.md): "ai" profilinde durur, varsayılan "up"
+    # bu servisi kurmaz. Açmak için: docker compose --profile ai up -d --build review-ai-service
+    review-ai-service:
+      profiles: [ ai ]
+      build:
+        context: ./services/review-ai-service
+        dockerfile: Dockerfile
+      environment:
+        # Kendi kullanıcısı (rabbitmq-init-review-ai kurar): tanım yapamaz; review-ai.summary-requests'i okur,
+        # "reviews" exchange'ine yalnız review.summary.generated / review.summary.failed yayınlar.
+        # ":?" YOK: compose profil dışındaki servisleri de değişken açısından okur; zorunlu olsaydı şifre eksikken
+        # varsayılan "up" (ödeme dahil) da durur. Şifre eksikse rabbitmq-init-review-ai düşer, bu servis başlamaz.
+        RABBITMQ_URL: amqp://${RABBITMQ_REVIEW_AI_USER:-review_ai}:${RABBITMQ_REVIEW_AI_PASSWORD:-}@rabbitmq:5672
+        # GPU varsayılmaz. İş parçacığı sayısı CPU limitiyle aynı tutulur.
+        DEVICE: cpu
+        OMP_NUM_THREADS: "2"
+        # Model dosyaları adlı birimde durur; konteyner yeniden kurulunca yeniden indirilmez.
+        MODEL_DIR: /models
+      ports:
+        # Yalnızca bu bilgisayardan erişilir (sağlık uçları /health/live, /health/ready).
+        - "127.0.0.1:8083:8083"
+      volumes:
+        - review_ai_models:/models
+      depends_on:
+        rabbitmq:
+          condition: service_healthy
+        rabbitmq-init-review-ai:
+          condition: service_completed_successfully
+      # SIGTERM'de servis elindeki mesajı bitirip kapanır; model çıkarımı için süre tanınır.
+      stop_grace_period: 60s
+      deploy:
+        resources:
+          limits:
+            cpus: "2"
+            memory: 4g
+      healthcheck:
+        # ready: RabbitMQ bağlantısı açık ve model yüklü. İmajda wget/curl yok; python ile sorulur.
+        test: [ "CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8083/health/ready', timeout=4)" ]
+        interval: 10s
+        timeout: 5s
+        retries: 6
+        # İlk açılışta model yüklemesi uzun sürebilir.
+        start_period: 120s
+
     backend:
       build:
         context: .
@@ -234,7 +309,7 @@
         SPRING_PROFILES_ACTIVE: json-logs
         LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
         # Kendi kullanıcısı (rabbitmq-init-apps kurar): tanım yapamaz; yalnız backend.* olay kuyruklarını okur,
-        # payments/cargo'ya yalnız commands.* ve "" ile bekleme/DLQ kuyruklarına yayın yapar.
+        # payments/cargo/reviews'a yalnız commands.* ve "" ile bekleme/DLQ kuyruklarına yayın yapar.
         RABBITMQ_BACKEND_USER: ${RABBITMQ_BACKEND_USER:-backend}
         RABBITMQ_BACKEND_PASSWORD: ${RABBITMQ_BACKEND_PASSWORD:?RABBITMQ_BACKEND_PASSWORD .env dosyasinda tanimli olmali}
         # Kuyruk derinlikleri (cargo.shipment-requests.dlq, payments.unrouted, cargo.unrouted) yönetim API'sinden
@@ -394,6 +469,7 @@
     rabbitmq_data:
     pgadmin_data:
     lgtm_data:
+    review_ai_models:
     sonarqube_data:
     sonarqube_extensions:
     sonar_db_data:

@@ -8,6 +8,8 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -36,8 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QA: docker/rabbitmq/init-app-users.sh'nin kendisi (tekrar çalıştırma, var olan topoloji, şifre değişimi,
- * korumalar, sırların loga düşmemesi). Kendi geçici RabbitMQ'sunu açar.
+ * QA: docker/rabbitmq/init-app-users.sh ve init-review-ai-user.sh'nin kendisi (tekrar çalıştırma, var olan
+ * topoloji, şifre değişimi, korumalar, sırların loga düşmemesi). Kendi geçici RabbitMQ'sunu açar.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class InitAppUsersScriptQaIntegrationTest {
@@ -45,6 +47,11 @@ class InitAppUsersScriptQaIntegrationTest {
     private static final String ADMIN_PASSWORD = "Adm1nSecretValue";
     private static final String RABBIT_ALIAS = "rabbitmq";
     private static final String DONE = "rabbitmq-init-apps: uygulama kullanicilari ve izinleri hazir";
+    private static final String REVIEW_AI_DONE = RabbitTestBroker.REVIEW_AI_DONE;
+    private static final String REVIEW_AI_PASSWORD = "ReviewAiSecretValue";
+    /** cargo, yorum yapay zekâsı, uygulamalar (yorum betiği bağımsızdır; compose'da diğerleriyle sırasız çalışır). */
+    private static final String ALL_SCRIPTS =
+            "sh /init/init-cargo-user.sh && sh /init/init-review-ai-user.sh && sh /init/init-app-users.sh";
 
     private static final Network NETWORK = Network.newNetwork();
 
@@ -75,6 +82,8 @@ class InitAppUsersScriptQaIntegrationTest {
                 "IYZICO_PASSWORD", "IyzicoSecretValue"));
         env.put("PANEL_USER", "panel");
         env.put("PANEL_PASSWORD", "PanelSecretValue");
+        env.put("REVIEW_AI_USER", "review_ai");
+        env.put("REVIEW_AI_PASSWORD", REVIEW_AI_PASSWORD);
         return env;
     }
 
@@ -83,6 +92,8 @@ class InitAppUsersScriptQaIntegrationTest {
             init.withNetwork(NETWORK)
                     .withCopyFileToContainer(MountableFile.forHostPath(Path.of("docker", "rabbitmq", "init-cargo-user.sh")),
                             "/init/init-cargo-user.sh")
+                    .withCopyFileToContainer(MountableFile.forHostPath(Path.of("docker", "rabbitmq", "init-review-ai-user.sh")),
+                            "/init/init-review-ai-user.sh")
                     .withCopyFileToContainer(MountableFile.forHostPath(Path.of("docker", "rabbitmq", "init-app-users.sh")),
                             "/init/init-app-users.sh")
                     // Konteyner hep 0 ile biter; betiğin gerçek çıkış kodu son satırda.
@@ -149,11 +160,10 @@ class InitAppUsersScriptQaIntegrationTest {
             assertEquals(1, before.get(queue), queue);
         }
 
-        Run r = run("sh /init/init-cargo-user.sh && sh /init/init-app-users.sh"
-                        + " && sh /init/init-cargo-user.sh && sh /init/init-app-users.sh",
-                env("BackendSecretOne"));
+        Run r = run(ALL_SCRIPTS + " && " + ALL_SCRIPTS, env("BackendSecretOne"));
         assertEquals(0, r.exitCode(), r.logs());
         assertEquals(2, r.logs().split(DONE, -1).length - 1, r.logs());
+        assertEquals(2, r.logs().split(REVIEW_AI_DONE, -1).length - 1, r.logs());
         assertFalse(r.logs().contains("406") || r.logs().contains("PRECONDITION_FAILED"), r.logs());
 
         Map<String, Integer> after = new LinkedHashMap<>();
@@ -247,6 +257,163 @@ class InitAppUsersScriptQaIntegrationTest {
             assertTrue(backend.isOpen());
         }
         assertThrows(Exception.class, () -> connect("backend", "BackendSecretTwo").close());
+    }
+
+    // ---- Yorum yapay zekâsı: init-review-ai-user.sh ve init-app-users.sh'deki yorum satırları ----------------
+
+    /** Yorum kuyrukları (bekleme kuyrukları TTL'li olduğu için mesajsız bırakılır). */
+    private static final String[] REVIEW_QUEUES_WITH_MESSAGES = {"review-ai.summary-requests",
+            "review-ai.summary-requests.dlq", "reviews.unrouted", "backend.review-ai-events", "backend.review-ai-events.dlq"};
+
+    /**
+     * Mesaj bekleyen yorum kuyruklarıyla betikler iki kez daha çalışır: 406 yok, çıkış 0, mesaj sayıları aynı,
+     * izinler ve konu izinleri plandaki ifadelerle birebir.
+     */
+    @Test
+    @Order(8)
+    void yorumTopolojisi_ikiKezCalisinca_mesajlarVeIzinlerAyni() throws Exception {
+        Run first = run(ALL_SCRIPTS, env("BackendSecretTwo"));
+        assertEquals(0, first.exitCode(), first.logs());
+        Map<String, Integer> before = new LinkedHashMap<>();
+        try (Connection c = connect(ADMIN_USER, ADMIN_PASSWORD); var ch = c.createChannel()) {
+            ch.confirmSelect();
+            for (String queue : REVIEW_QUEUES_WITH_MESSAGES) {
+                ch.basicPublish("", queue, null, "{}".getBytes(StandardCharsets.UTF_8));
+            }
+            ch.waitForConfirmsOrDie(5_000);
+            for (String queue : REVIEW_QUEUES_WITH_MESSAGES) {
+                before.put(queue, ch.queueDeclarePassive(queue).getMessageCount());
+            }
+            for (int n = 1; n <= 3; n++) {
+                before.put("backend.review-ai-events.retry." + n,
+                        ch.queueDeclarePassive("backend.review-ai-events.retry." + n).getMessageCount());
+            }
+        }
+        for (String queue : REVIEW_QUEUES_WITH_MESSAGES) {
+            assertEquals(1, before.get(queue), queue);
+        }
+
+        Run r = run("sh /init/init-review-ai-user.sh && sh /init/init-app-users.sh"
+                + " && sh /init/init-review-ai-user.sh && sh /init/init-app-users.sh", env("BackendSecretTwo"));
+        assertEquals(0, r.exitCode(), r.logs());
+        assertEquals(2, r.logs().split(REVIEW_AI_DONE, -1).length - 1, r.logs());
+        assertEquals(2, r.logs().split(DONE, -1).length - 1, r.logs());
+        assertFalse(r.logs().contains("406") || r.logs().contains("PRECONDITION_FAILED"), r.logs());
+
+        Map<String, Integer> after = new LinkedHashMap<>();
+        try (Connection c = connect(ADMIN_USER, ADMIN_PASSWORD); var ch = c.createChannel()) {
+            for (String queue : before.keySet()) {
+                after.put(queue, ch.queueDeclarePassive(queue).getMessageCount());
+            }
+        }
+        assertEquals(before, after, "betikler yorum kuyruklarının mesajına dokunmamalı");
+
+        assertEquals(json("^$", "^reviews$", "^review-ai\\.summary-requests$"),
+                permissionsOf("review_ai"));
+        assertEquals(json("^$", "^(amq\\.default|payments|cargo|reviews)$",
+                        "^backend\\.(payment|shipment|review-ai)-events(\\.dlq|\\.retry\\.[1-3])?$"),
+                permissionsOf("backend"));
+        String reviewAiTopics = http("GET", "/api/users/review_ai/topic-permissions", null).body();
+        assertTrue(reviewAiTopics.contains("\"exchange\":\"reviews\",\"write\":\"^review\\\\.summary\\\\.(generated|failed)$\",\"read\":\"^$\""),
+                reviewAiTopics);
+        String backendTopics = http("GET", "/api/users/backend/topic-permissions", null).body();
+        assertTrue(backendTopics.contains("\"exchange\":\"reviews\",\"write\":\"^commands\\\\.review-summary\\\\.generate$\",\"read\":\"^$\""),
+                backendTopics);
+        try (Connection reviewAi = connect("review_ai", REVIEW_AI_PASSWORD)) {
+            assertTrue(reviewAi.isOpen());
+        }
+    }
+
+    /**
+     * review_ai adı başka bir kullanıcıyla aynıysa yalnız yorum betiği durur (Direktör kararı: yorum yapay zekâsı
+     * hiçbir koşulda ödemeyi durduramaz). O kullanıcının kaydı (şifre özeti, etiketler), vhost izni ve konu izinleri
+     * yorum betiğinden sonra birebir aynıdır; review_ai'nin izinleri ona yazılmaz. Ödeme betiği yine başarıyla biter.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"backend", "iyzico", "panel", "cargo", ADMIN_USER})
+    @Order(9)
+    void korumaReviewAiAdiBaskaKullaniciyaVerilemez(String taken) throws Exception {
+        Map<String, String> env = env("BackendSecretTwo");
+        env.put("REVIEW_AI_USER", taken);
+        String userBefore = http("GET", "/api/users/" + taken, null).body();
+        String permissionsBefore = permissionsOf(taken);
+        String topicsBefore = http("GET", "/api/users/" + taken + "/topic-permissions", null).body();
+        assertTrue(userBefore.contains("password_hash"), userBefore);
+
+        Run review = run("sh /init/init-review-ai-user.sh", env);
+        assertNotEquals(0, review.exitCode(), review.logs());
+        assertFalse(review.logs().contains(REVIEW_AI_DONE), review.logs());
+        // Yorum betiği o kullanıcıya hiç dokunmadı: şifre özeti ve etiketler, izinler, konu izinleri aynı.
+        assertEquals(userBefore, http("GET", "/api/users/" + taken, null).body());
+        assertEquals(permissionsBefore, permissionsOf(taken));
+        String topicsAfter = http("GET", "/api/users/" + taken + "/topic-permissions", null).body();
+        assertEquals(topicsBefore, topicsAfter);
+        assertFalse(topicsAfter.contains("review\\\\.summary"), topicsAfter);
+
+        Run apps = run("sh /init/init-app-users.sh", env);
+        assertEquals(0, apps.exitCode(), "yorum adı çakışması ödeme kurulumunu durdurdu:\n" + apps.logs());
+        assertTrue(apps.logs().contains(DONE), apps.logs());
+        assertEquals(permissionsBefore, permissionsOf(taken));
+        assertTrue(tagsOf(ADMIN_USER, ADMIN_PASSWORD).contains("administrator"));
+        try (Connection backend = connect("backend", "BackendSecretTwo")) {
+            assertTrue(backend.isOpen());
+        }
+    }
+
+    /** Şifre bağlantı adresinde (amqp://review_ai:şifre@...) gider: kaçırma gerektiren karakter reddedilir ve loga yazılmaz. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Leak:Me@Tail", "Leak/Me", "Leak Me", "Leak%40Me"})
+    @Order(10)
+    void reviewAiSifresiUrlKarakteriIceremez(String bad) {
+        Map<String, String> env = env("BackendSecretTwo");
+        env.put("REVIEW_AI_PASSWORD", bad);
+        Run r = run("sh /init/init-review-ai-user.sh", env);
+        assertNotEquals(0, r.exitCode(), r.logs());
+        assertFalse(r.logs().contains(bad), "şifre loga yazıldı:\n" + r.logs());
+    }
+
+    /** Başarılı çalışmada da yönetici ve review_ai şifresi loga yazılmaz. */
+    @Test
+    @Order(11)
+    void reviewAiBasariliCalismaLogundaSifreYok() {
+        Map<String, String> env = env("BackendSecretTwo");
+        Run r = run("sh /init/init-review-ai-user.sh", env);
+        assertEquals(0, r.exitCode(), r.logs());
+        for (String key : new String[]{"RABBITMQ_ADMIN_PASSWORD", "REVIEW_AI_PASSWORD"}) {
+            assertFalse(r.logs().contains(env.get(key)), key + " loga yazıldı");
+        }
+    }
+
+    /** Zorunlu değişken eksikse betik hiçbir şey yapmadan durur. */
+    @Test
+    @Order(12)
+    void reviewAiSifresiYoksaDurur() {
+        Map<String, String> env = env("BackendSecretTwo");
+        env.remove("REVIEW_AI_PASSWORD");
+        Run r = run("sh /init/init-review-ai-user.sh", env);
+        assertNotEquals(0, r.exitCode(), r.logs());
+        assertTrue(r.logs().contains("REVIEW_AI_PASSWORD"), r.logs());
+    }
+
+    private static final String BACKSLASH = String.valueOf((char) 92);
+
+    private static String json(String configure, String write, String read) {
+        return "{\"configure\":\"" + configure + "\",\"write\":\"" + write + "\",\"read\":\"" + read + "\"}";
+    }
+
+    /** Yönetim API'sindeki izin kaydı (JSON dizgesi kaçırılmış hâliyle), alan sırası sabit. */
+    private static String permissionsOf(String user) throws Exception {
+        String body = http("GET", "/api/permissions/%2F/" + user, null).body();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"configure\":\"(.*?)\",\"write\":\"(.*?)\",\"read\":\"(.*?)\"").matcher(body);
+        if (!m.find()) {
+            return body;
+        }
+        return json(unescape(m.group(1)), unescape(m.group(2)), unescape(m.group(3)));
+    }
+
+    private static String unescape(String jsonString) {
+        return jsonString.replace(BACKSLASH + BACKSLASH, BACKSLASH);
     }
 
     private static String tagsOf(String user, String password) throws Exception {

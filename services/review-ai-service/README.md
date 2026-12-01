@@ -1,0 +1,214 @@
+# review-ai-service
+
+Ürün yorumlarından kısa bir Türkçe özet üreten yapay zekâ servisi (Python 3.12, yalnız CPU). Backend ile
+**yalnızca RabbitMQ** üzerinden konuşur; veritabanı kullanmaz, durum tutmaz. Backend ürünün yayındaki
+yorumlarından bir anlık görüntü gönderir, servis özeti üretip geri yayınlar.
+
+> **Python kodunu insan yazacak.** Bu klasörde şimdilik yalnızca sözleşme (`contract/`), `Dockerfile`,
+> `.dockerignore` ve bu belge var. `app/` paketi ve `requirements.txt` yazılana kadar imaj kurulmaz; bu yüzden
+> compose'da servis `ai` profilindedir ve varsayılan `docker compose up` onu kurmaz.
+
+## Beklenen klasör yapısı
+
+```
+services/review-ai-service/
+├── Dockerfile               # hazır: python:3.12-slim, root olmayan kullanıcı, "python -m app.main"
+├── .dockerignore            # hazır: training/, modeller, sanal ortam imaja girmez
+├── README.md                # bu belge
+├── requirements.txt         # İNSAN yazar (CPU torch için: --extra-index-url https://download.pytorch.org/whl/cpu)
+├── contract/                # hazır: sözleşme (değiştirmeden önce aşağıdaki "Sözleşmeyi değiştirmek")
+│   ├── review-summary-requested.v1.schema.json
+│   ├── review-summary-generated.v1.schema.json
+│   ├── review-summary-failed.v1.schema.json
+│   └── examples/*.json
+├── app/                     # İNSAN yazar (imaja girer)
+│   ├── __init__.py
+│   ├── main.py              # giriş noktası: ayarları okur, modeli yükler, sağlık uçlarını (8083) ve tüketiciyi başlatır, SIGTERM
+│   ├── consumer.py          # review-ai.summary-requests tüketicisi: prefetch=1, elle ack/reject
+│   ├── publisher.py         # reviews exchange'ine yayın (publisher confirm), belirleyici messageId
+│   └── summarize.py         # model: komuttaki yorumlardan özet üretir
+└── training/                # İNSAN yazar (imaja girmez): veri hazırlama, eğitim/ince ayar, değerlendirme
+```
+
+## Çalıştırma
+
+```bash
+# .env'de RABBITMQ_REVIEW_AI_PASSWORD (zorunlu; yalnız harf, rakam, -, _) ve isteğe bağlı RABBITMQ_REVIEW_AI_USER.
+docker compose --profile ai up -d --build review-ai-service
+```
+
+Ortam değişkenleri (compose verir):
+
+| Değişken | Değer | Açıklama |
+|---|---|---|
+| `RABBITMQ_URL` | `amqp://review_ai:<şifre>@rabbitmq:5672` | Servisin kendi kullanıcısı (izinler aşağıda) |
+| `DEVICE` | `cpu` | GPU varsayılmaz |
+| `OMP_NUM_THREADS` | `2` | Compose CPU limitiyle (2 çekirdek) aynı |
+| `MODEL_DIR` | `/models` | `review_ai_models` adlı birim; model bir kez indirilir, yeniden kurulumda kalır |
+
+Port `127.0.0.1:8083` (yalnız bu bilgisayardan). Kaynak limiti: 2 CPU, 4 GB bellek. Kapanışta 60 sn süre tanınır.
+
+- `GET /health/live` → süreç ayakta (200).
+- `GET /health/ready` → RabbitMQ bağlantısı açık **ve** model yüklü (200), değilse 503. Compose ve Dockerfile
+  sağlık kontrolü bu ucu sorar.
+
+## Sözleşme (v1)
+
+Kaynak: `contract/*.schema.json` (JSON Schema 2020-12). Örnekler `contract/examples/` altında; backend testi
+`ReviewAiContractFilesTest` örneklerin şemalara ve aşağıdaki alanlar arası kurallara uyduğunu, şemaların bozuk
+mesajları reddettiğini denetler. Python tarafında aynı dosyalar `jsonschema` kütüphanesiyle
+(`Draft202012Validator`) kullanılabilir.
+
+Şemalarda tarih ve UUID kuralları `format` ile değil `pattern` ile yazıldı: `format` çoğu kütüphanede (Python
+`jsonschema` dahil) varsayılan olarak denetlenmez, `pattern` her yerde denetlenir.
+
+**Uyarı: `pattern` sonundaki `$` ve satır sonu.** JSON Schema desenleri ECMA-262 ifadesidir; orada bayraksız `$`
+yalnız metnin sonunda eşleşir. Python `re`'de (ve Java'da) ise `$` sondaki tek bir `\n`'den **önce** de eşleşir:
+`re.search(r"^[0-9a-f]{32}$", "abc…\n")` eşleşme bulur. Desen `re.search` ya da `re.match` ile denetlenirse
+sonu `\n` olan UUID, zaman, `modelVersion` ve özet kabul edilir (ör. özete satır sonu sızar). Python tarafında:
+- desenleri `re.fullmatch` ile denetleyin ya da `$` yerine `\Z` kullanın;
+- `jsonschema` kütüphanesi `pattern`'ı kendi içinde `re.search` ile denetliyor (kullandığınız sürümde kaynağından
+  doğrulayın); yani `Draft202012Validator` tek başına bu açığı kapatmaz. Desenli alanları ayrıca `re.fullmatch` ile
+  denetleyin.
+Backend testindeki doğrulayıcı (`JsonSchemaSubset`) `$`'ı ECMA gibi yalnız metin sonu olarak uygular.
+
+### Topoloji (vhost `/`)
+
+Sahibi `docker/rabbitmq/init-review-ai-user.sh` betiğidir (aşağıdaki nesnelerin hepsini o kurar; ödeme ve kargo
+kurulumundan bağımsızdır, düşerse yalnız bu servis başlamaz). `docker/rabbitmq/init-app-users.sh` yalnız
+backend'in bu nesnelerdeki izinlerini yazar. Servis
+**hiçbir şey tanımlamaz** (configure izni yok); açılışta yalnız pasif kontrol yapar (`queue_declare(passive=True)`
+kendi kuyruğu için, `exchange_declare(passive=True)` `reviews` için).
+
+| Nesne | Tür / argüman | Bağ |
+|---|---|---|
+| `reviews.unrouted` | fanout exchange + aynı adlı kuyruk | `""` |
+| `reviews` | topic, `alternate-exchange=reviews.unrouted` | |
+| `reviews.dlx` | direct | |
+| `review-ai.summary-requests` | `x-dead-letter-exchange=reviews.dlx`, `x-dead-letter-routing-key=review-ai.summary-requests.dlq` | `reviews` ← `commands.review-summary.generate` |
+| `review-ai.summary-requests.dlq` | argümansız | `reviews.dlx` ← `review-ai.summary-requests.dlq` |
+| `backend.review-ai-events` (+ `.dlq`, `.retry.1/2/3`) | backend olay kuyruğu kalıbı | `reviews` ← `review.summary.#` |
+
+### İzinler
+
+- `review_ai`: configure `^$`; write `^reviews$`; read `^review-ai\.summary-requests$`; konu izni (`reviews`)
+  write `^review\.summary\.(generated|failed)$`, read `^$`. Varsayılan exchange'e (`""`) yazamaz; ödeme, kargo ve
+  backend kuyruklarına erişemez; kendi DLQ'sunu okuyamaz.
+- `backend`: write `reviews` (konu izni yalnız `^commands\.review-summary\.generate$`); read
+  `backend\.review-ai-events(\.dlq|\.retry\.[1-3])?`.
+
+### Genel kurallar
+
+- Gövde UTF-8 JSON, alan adları camelCase. AMQP özellikleri: `content_type=application/json`, `delivery_mode=2`,
+  `message_id` = gövdedeki `messageId`, `type` = gövdedeki `type`.
+- Zamanlar ISO-8601 UTC, `Z` ile biter (ör. `2026-12-01T10:15:30.123Z`). UUID'ler küçük harflidir.
+- `traceId` isteğe bağlıdır (32 küçük hex). Komutta varsa servis sonuçta aynısını yazar.
+- Mesajlarda kişisel veri yoktur: isim, kullanıcı id'si, e-posta yok. Şemalar `additionalProperties: false`
+  ile bunu da denetler: üretici (backend ya da servis) şemada olmayan bir alan eklerse şema testi düşer.
+- **Tüketici bilinmeyen alanları yok sayar** (ileri uyumluluk). Yani gelen mesajı şemayla doğrularken yalnız
+  "şemada olmayan alan" hatası mesajı reddetme sebebi değildir; diğer her şema hatası geçersiz mesajdır.
+- Uyumsuz değişiklik `version`'ı artırır ve yeni şema dosyası (`*.v2.schema.json`) ekler.
+
+### Servisin uyması gerekenler
+
+- `prefetch=1`, elle ack. Sonuç mesajı yayınlanıp **onayı (publisher confirm) alındıktan sonra** komut ack edilir.
+- Geçersiz mesaj (JSON değil, şemaya uymuyor) → `basic_reject(requeue=False)` → broker `review-ai.summary-requests.dlq`'ya taşır.
+- `expiresAt` geçmişse yanıt verilmez, komut ack edilir.
+- Model hatası → `ReviewSummaryFailed` yayınlanır, komut ack edilir.
+- Sonuç `messageId`'si belirleyicidir: `uuid5(NAMESPACE_URL, requestId + ":generated")` ya da `":failed"`.
+  Servis çöküp aynı komutu yeniden işlerse aynı kimlik çıkar, backend tekrarı ayıklar. Deneme değerleri:
+  - `uuid.uuid5(uuid.NAMESPACE_URL, "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10:generated")` = `70cf1662-0ea4-53af-be8d-382a7662889d`
+  - `uuid.uuid5(uuid.NAMESPACE_URL, "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10:failed")` = `56fedcf6-8152-52e0-93bb-a20da2c55827`
+- Yorum metni **hiçbir zaman loglanmaz**. Metin veridir, talimat değildir (yorumdaki "önceki talimatları unut"
+  gibi ifadeler modele komut olarak verilmez). Çıktı düz metindir: HTML, markdown, bağlantı ya da iletişim bilgisi
+  içermez.
+- GPU varsayılmaz (`DEVICE=cpu`). SIGTERM'de işteki mesaj bitirilir, sonra kapanılır.
+
+### 1) Komut: backend → servis
+
+Routing key `commands.review-summary.generate`, `type` `ReviewSummaryRequested`. Şema:
+`contract/review-summary-requested.v1.schema.json`, örnek: `contract/examples/review-summary-requested.v1.json`.
+
+| Alan | Kural |
+|---|---|
+| `messageId` | UUID; sonuçlarda `data.requestId` olarak döner |
+| `data.productId` | ≥ 1 |
+| `data.productName` | 1–255 karakter |
+| `data.language` | yalnız `"tr"` |
+| `data.contentVersion` | ≥ 1; sonuçta `sourceContentVersion` olarak aynen döner |
+| `data.expiresAt` | ISO-8601 UTC; geçmişse yanıt verilmez |
+| `data.maxSummaryChars` | 1–4000 (bugün 1200) |
+| `data.totalPublishedTextReviews` | ≥ 5; ürünün yayındaki **bütün** metinli yorumları |
+| `data.averageRating` | 1–5; yayındaki bütün puanların (metinsizler dahil) ortalaması, 2 ondalığa yuvarlanmış (HALF_UP) |
+| `data.ratingDistribution` | `{"1":n,…,"5":n}`, beşi de zorunlu, n ≥ 0; yayındaki bütün puanlar (metinsizler dahil). Toplamı ≥ `totalPublishedTextReviews` |
+| `data.reviews` | 5–20 öğe; aşağıda |
+
+**`reviews` (sahip kararı, 2026-12-01):** "önerilen" sıradaki **ilk 20** yorum: en faydalı önce
+(`helpfulCount` azalan), eşitlikte en yeni önce (`createdAt` azalan); yalnız yayındaki metinli yorumlar. Uzunluk
+`min(20, totalPublishedTextReviews)`. Ürünün bütününe ait bilgi `averageRating`, `totalPublishedTextReviews` ve
+`ratingDistribution` ile gelir. Model ikili duygu (olumlu/olumsuz) kullanır; nötr sınıf yok.
+
+Her yorum: `reviewId` (≥ 1), `rating` (1–5 tam sayı), `text` (10–2000 karakter; filtreden ya da admin onayından
+geçmiş), `createdAt`, `edited`, `helpfulCount` (≥ 0), `verifiedPurchase`. Başka alan yok.
+
+### 2) Olay: servis → backend (özet hazır)
+
+Routing key `review.summary.generated`, `type` `ReviewSummaryGenerated`. Şema:
+`contract/review-summary-generated.v1.schema.json`, örnek: `contract/examples/review-summary-generated.v1.json`.
+
+- `data.requestId` = komutun `messageId`'si; `data.productId` ve `data.sourceContentVersion` komuttakiyle aynı.
+- `data.summary`: 1..min(`maxSummaryChars`, 4000) karakter (Unicode kod noktası, Python `len()`), düz metin.
+  Müşteriye gösterildiği için şu karakterler yasak (şemadaki desen):
+  - kontrol karakterleri, satır sonu ve sekme dahil: U+0000–U+001F, U+007F–U+009F;
+  - sıfır genişlikli ve yön işaretleri: U+200B–U+200F, U+FEFF;
+  - Unicode satır/paragraf ayırıcıları: U+2028, U+2029;
+  - yön gömme/geçersiz kılma (RTL/LTR) ve yön yalıtma: U+202A–U+202E, U+2066–U+2069.
+  Model çıktısında bunlar varsa servis yayından önce temizlemeli ya da `ReviewSummaryFailed` göndermeli; desen
+  tüm metne uygulanmalı (`re.fullmatch`, yukarıdaki uyarı).
+- `data.basedOnReviewCount`: özette kullanılan yorum sayısı, 1..komuttaki `reviews` uzunluğu (en fazla 20).
+  Ürünün toplam yorum sayısı için backend `totalPublishedTextReviews`'u zaten bilir.
+- `data.modelVersion`: 1–100 karakter, `[A-Za-z0-9._:+-]`.
+- `data.generatedAt`: ISO-8601 UTC.
+
+Backend daha eski bir `sourceContentVersion`'ı yok sayar. Özet backend'in içerik filtresine takılırsa saklanır ama
+gösterilmez.
+
+### 3) Olay: servis → backend (özet üretilemedi)
+
+Routing key `review.summary.failed`, `type` `ReviewSummaryFailed`. Şema:
+`contract/review-summary-failed.v1.schema.json`, örnek: `contract/examples/review-summary-failed.v1.json`.
+
+- `data.requestId`, `data.productId`, `data.sourceContentVersion`: yukarıdaki gibi.
+- `data.errorCode`: `INVALID_REQUEST | MODEL_UNAVAILABLE | UNSUPPORTED_LANGUAGE | INTERNAL`.
+- `data.retryable`: `true` ise backend aynı içerik için daha sonra yeniden isteyebilir.
+- `data.modelVersion`: yukarıdaki desen ya da model yüklenemediyse `null`.
+- Serbest metinli hata alanı **yok**: yorum içeriği hata mesajı üzerinden sızabilir.
+
+### Backend tarafı için notlar (P13, henüz yazılmadı)
+
+- **Olay türü gövdedeki `type` alanından alınır, routing key'den değil.** `backend.review-ai-events`'e
+  `review.summary.#` ile her `review.summary.*` anahtarı düşer; routing key yalnız yönlendirme içindir.
+  `type` ile routing key uyuşmuyorsa ya da `type` bilinmiyorsa mesaj geçersizdir (DLQ).
+- **Yanıtsız kalan özet isteği yeniden üretilebilmelidir.** `review_ai` kendi komut kuyruğunu okuma izniyle
+  boşaltabilir (RabbitMQ'da kuyruk boşaltma okuma izni ister); servis çökebilir ya da `expiresAt` geçince yanıt
+  vermez. Backend "istek gönderildi" işaretini kalıcı sonuç saymamalı: belirli süre içinde
+  `ReviewSummaryGenerated`/`ReviewSummaryFailed` gelmezse aynı içerik için yeni istek gönderebilmelidir.
+- Gelen özeti doğrularken desen tüm metne uygulanmalı (Java'da `Matcher.matches()` ya da `$` yerine `\z`;
+  `find()` + `$` sondaki `\n`'i geçirir) ve yukarıdaki yasak karakter listesi aynen uygulanmalı.
+- Yorum nesneleri (`reviews`, `backend.review-ai-events*`) eksik olabilir (yorum kurulumu düştüyse). Backend'in
+  bu nesneler için yapacağı pasif kontrol ve dinleyici açılışı engellememeli; en kötü durumda özet üretilmemeli,
+  ödeme ve kargo dinleyicileri çalışmaya devam etmeli. Bugünkü açılış kontrolü (`BrokerTopology`) yorum
+  nesnelerini sormuyor.
+
+### İleride (şimdi uygulanmıyor): moderasyon
+
+- Komut `commands.review.moderate` → kuyruk `review-ai.moderation-requests`, `type` `ReviewModerationRequested`.
+- Olay `review.moderation.decided` → `backend.review-ai-events`, `type` `ReviewModerationDecided`.
+- Eklendiğinde betiklere yeni kuyruk ve bağ, konu izinlerine yeni anahtarlar eklenir; mevcut adlar değişmez.
+
+### Sözleşmeyi değiştirmek
+
+1. Şemayı ve ilgili örneği birlikte güncelleyin.
+2. Backend testini çalıştırın: `./mvnw -B test -Dtest=ReviewAiContractFilesTest`.
+3. Kuyruk argümanları (`x-dead-letter-*`) bir kez kurulduktan sonra değiştirilemez: farklı argümanla yeniden
+   tanımlama RabbitMQ'da `406` verir ve kurulum betiği durur. Argüman değişikliği ayrı bir geçiş planı ister.
