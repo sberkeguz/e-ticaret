@@ -1,5 +1,7 @@
 package com.sarikaya.e_ticaret.payment.events;
 
+import com.rabbitmq.client.Channel;
+import com.sarikaya.e_ticaret.messaging.BrokerTopology;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.Connection;
@@ -8,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,9 +22,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * RabbitMQ'ya ulaşılabiliyor mu? 2D ödeme yalnızca RabbitMQ ile gider; RabbitMQ kapalıyken ödeme isteği
- * outbox'ta bekler ve müşteriye "ödemeler geçici olarak alınamıyor" denir. Birkaç saniyede bir bağlantı
- * denenir; cevap gecikirse (ağ asılı kaldıysa) kapalı sayılır.
+ * RabbitMQ'ya ulaşılabiliyor ve gereken topoloji kurulu mu? 2D ödeme yalnızca RabbitMQ ile gider; RabbitMQ
+ * kapalıyken ödeme isteği outbox'ta bekler ve müşteriye "ödemeler geçici olarak alınamıyor" denir. Birkaç
+ * saniyede bir bağlantı denenir ve {@link BrokerTopology#verify} ile exchange/kuyrukların varlığı passive
+ * olarak sorulur. Bağlantı yoksa, cevap gecikirse (ağ asılı kaldıysa) ya da bir exchange/kuyruk eksikse
+ * (kurulum betiği docker/rabbitmq/*.sh çalışmamış) kapalı sayılır.
  */
 @Component
 public class PaymentBroker {
@@ -82,10 +87,24 @@ public class PaymentBroker {
     }
 
     private boolean canConnect() {
-        try (Connection connection = connections.createConnection()) {
+        try (Connection connection = connections.createConnection();
+             Channel channel = connection.createChannel(false)) {
+            BrokerTopology.verify(channel);
             return connection.isOpen();
-        } catch (RuntimeException unreachable) {
+        } catch (IOException missingTopology) {
+            // Eksik nesne kanalı 404 ile kapatır; kapanmış kanalın close() hatası buraya bastırılmış olarak eklenir.
+            if (downSince == null) {
+                log.error("RabbitMQ topolojisi eksik (docker/rabbitmq/*.sh çalıştırılmalı): {}", reason(missingTopology));
+            }
+            return false;
+        } catch (TimeoutException | RuntimeException unreachable) {
             return false;
         }
+    }
+
+    /** RabbitMQ'nun gerekçesi (ör. "NOT_FOUND - no queue 'x' in vhost '/'"); yalnızca nesne adını içerir. */
+    private static String reason(IOException failure) {
+        Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+        return cause.getMessage();
     }
 }

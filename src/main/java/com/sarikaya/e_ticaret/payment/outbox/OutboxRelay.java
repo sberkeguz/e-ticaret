@@ -1,5 +1,6 @@
 package com.sarikaya.e_ticaret.payment.outbox;
 
+import com.sarikaya.e_ticaret.payment.events.PaymentBroker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -31,6 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * outbox'ta kalır ve tekrar denenir (en az bir kez teslim; alıcı tekrar gelen mesajı ayıklar).
  *
  * Tur iki şekilde başlar: mesaj yazan işlem kaydedilince hemen, yedek olarak da yarım saniyede bir.
+ * PaymentBroker kapalıyken (RabbitMQ'ya ulaşılamıyor ya da topoloji eksik) tur hiç başlamaz: satırlara
+ * dokunulmaz, deneme sayısı artmaz; PaymentBroker yeniden açık görünce sıradaki tur gönderir.
  *
  * Kart verisi: 2D ödeme komutunun (ChargeRequested) payload'ı request.card alanında kartı şifresiz
  * içerir. Bu alan, mesaj RabbitMQ'ya iletilip yayın onayı gelene kadar outbox satırında durur; onay
@@ -49,14 +52,17 @@ public class OutboxRelay {
     private final OutboxMessageRepository outbox;
     private final RabbitTemplate rabbit;
     private final TransactionTemplate transactions;
+    private final PaymentBroker broker;
     private final JsonMapper json = JsonMapper.builder().build();
     private final ExecutorService wakeups = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     private final AtomicBoolean running = new AtomicBoolean();
 
-    public OutboxRelay(OutboxMessageRepository outbox, RabbitTemplate rabbit, TransactionTemplate transactions) {
+    public OutboxRelay(OutboxMessageRepository outbox, RabbitTemplate rabbit, TransactionTemplate transactions,
+                       PaymentBroker broker) {
         this.outbox = outbox;
         this.rabbit = rabbit;
         this.transactions = transactions;
+        this.broker = broker;
     }
 
     /**
@@ -93,7 +99,7 @@ public class OutboxRelay {
 
     @Scheduled(fixedDelayString = "${payment.outbox-interval-ms:500}")
     public void publishPending() {
-        if (!running.compareAndSet(false, true)) {
+        if (!broker.isUp() || !running.compareAndSet(false, true)) {
             return;
         }
         try {

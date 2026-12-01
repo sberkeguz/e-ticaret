@@ -22,10 +22,10 @@ describe("outbox anında gönderim (LISTEN/NOTIFY)", () => {
   let broker: ChannelModel;
 
   beforeAll(async () => {
-    ({ app } = await createTestApp({ rabbitmqUrl: inject("rabbitmqUrl"), outboxIntervalMs: 3_600_000, outboxListen: true }));
+    ({ app } = await createTestApp({ rabbitmqUrl: inject("iyzicoRabbitmqUrl"), outboxIntervalMs: 3_600_000, outboxListen: true }));
     payments = app.get(PaymentAttemptService);
     db = app.get(PrismaService);
-    await app.get(OutboxRelay).publishPending(); // exchange'leri tanımlatır, eskileri boşaltır
+    await app.get(OutboxRelay).publishPending(); // eskileri boşaltır (exchange'leri betikler kurar)
     broker = await connect(inject("rabbitmqUrl"));
     const channel = await broker.createChannel();
     await channel.assertQueue(QUEUE, { durable: true });

@@ -50,10 +50,15 @@
 
     # Servisler arası mesajlaşma. Yönetim arayüzü: http://localhost:15672 (DLQ'lar burada görünür)
     rabbitmq:
-      image: rabbitmq:4-management-alpine
+      image: rabbitmq:4.4.0-management-alpine  # tam sürüm: autologin yolu (rabbitmq_management-4.4.0) buna bağlı
+      # Düğüm adı (rabbit@<hostname>) verinin klasör adıdır. Sabit değilse yeniden oluşturulan konteyner yeni
+      # rastgele adla açılır ve kuyruklar/mesajlar görünmez olur (veri birimde durur ama kullanılmaz).
+      # Yeni kurulumda "rabbitmq"; var olan kurulumda şu anki adı (README > RabbitMQ kullanıcıları).
+      hostname: ${RABBITMQ_HOSTNAME:?RABBITMQ_HOSTNAME .env dosyasinda tanimli olmali (README > RabbitMQ kullanicilari)}
       environment:
+        # Yönetici: yalnız kurulum betikleri ve elle panel girişi. Servisler kendi kullanıcılarıyla bağlanır.
         RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-eticaret}
-        RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-eticaret_dev_rabbit}
+        RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD .env dosyasinda tanimli olmali}
       ports:
         - "127.0.0.1:5672:5672"
         - "127.0.0.1:15672:15672"
@@ -72,15 +77,18 @@
         timeout: 10s
         retries: 20
 
-    # Tek seferlik kurulum: cargo-service'in kendi RabbitMQ kullanıcısı (RABBITMQ_CARGO_USER) ve dar izinleri.
-    # Yönetim HTTP API'si ile yapılır (definitions dosyası RABBITMQ_DEFAULT_USER'ı devre dışı bırakırdı).
-    # Her "up"ta yeniden çalışır ve aynı sonucu verir; şifre değişirse günceller. İzinler betiğin başında.
+    # Tek seferlik kurulum: kargo tarafının ortak topolojisi (cargo* exchange'leri ve kuyrukları) ile
+    # cargo-service'in kendi RabbitMQ kullanıcısı (RABBITMQ_CARGO_USER) ve dar izinleri. Topolojinin sahibi
+    # bu betiktir; servisler yalnız pasif kontrol yapar. Yönetim HTTP API'si ile yapılır (definitions dosyası
+    # RABBITMQ_DEFAULT_USER'ı devre dışı bırakırdı). Her "up"ta yeniden çalışır ve aynı sonucu verir; şifre
+    # değişirse günceller. Hiçbir şey silmez ya da boşaltmaz; ayar farkında (406) durur ve servisler başlamaz.
+    # Topoloji ve izinler betiğin başında.
     rabbitmq-init:
       image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
       entrypoint: [ "/bin/sh", "/init/init-cargo-user.sh" ]
       environment:
         RABBITMQ_ADMIN_USER: ${RABBITMQ_USER:-eticaret}
-        RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:-eticaret_dev_rabbit}
+        RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD .env dosyasinda tanimli olmali}
         CARGO_USER: ${RABBITMQ_CARGO_USER:-cargo}
         CARGO_PASSWORD: ${RABBITMQ_CARGO_PASSWORD:?RABBITMQ_CARGO_PASSWORD .env dosyasinda tanimli olmali}
       volumes:
@@ -88,6 +96,34 @@
       depends_on:
         rabbitmq:
           condition: service_healthy
+      restart: "no"
+
+    # Tek seferlik kurulum: ödeme tarafının ortak topolojisi (payments*, iyzico.charge-requests, backend.*
+    # kuyrukları) ile backend, iyzico-service ve panel (salt okunur) RabbitMQ kullanıcıları ve dar izinleri.
+    # rabbitmq-init'ten sonra çalışır (backend.shipment-events "cargo" exchange'ine bağlanır). Her "up"ta aynı
+    # sonucu verir; silmez, boşaltmaz; ayar farkında (406) durur ve servisler başlamaz. Topoloji eksik kalırsa
+    # "docker compose run --rm rabbitmq-init-apps" ile yeniden kurulur. Topoloji ve izinler betiğin başında.
+    rabbitmq-init-apps:
+      image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+      entrypoint: [ "/bin/sh", "/init/init-app-users.sh" ]
+      environment:
+        RABBITMQ_ADMIN_USER: ${RABBITMQ_USER:-eticaret}
+        RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD .env dosyasinda tanimli olmali}
+        # Yalnız ad çakışması kontrolü için (şifresi bu betiğe verilmez).
+        CARGO_USER: ${RABBITMQ_CARGO_USER:-cargo}
+        BACKEND_USER: ${RABBITMQ_BACKEND_USER:-backend}
+        BACKEND_PASSWORD: ${RABBITMQ_BACKEND_PASSWORD:?RABBITMQ_BACKEND_PASSWORD .env dosyasinda tanimli olmali}
+        IYZICO_USER: ${RABBITMQ_IYZICO_USER:-iyzico}
+        IYZICO_PASSWORD: ${RABBITMQ_IYZICO_PASSWORD:?RABBITMQ_IYZICO_PASSWORD .env dosyasinda tanimli olmali}
+        PANEL_USER: ${RABBITMQ_PANEL_USER:-panel}
+        PANEL_PASSWORD: ${RABBITMQ_PANEL_PASSWORD:?RABBITMQ_PANEL_PASSWORD .env dosyasinda tanimli olmali}
+      volumes:
+        - ./docker/rabbitmq/init-app-users.sh:/init/init-app-users.sh:ro
+      depends_on:
+        rabbitmq:
+          condition: service_healthy
+        rabbitmq-init:
+          condition: service_completed_successfully
       restart: "no"
 
     # iyzico ile konuşan tek servis (NestJS + Prisma). Aynı Postgres, kendi şeması (iyzico).
@@ -98,7 +134,8 @@
       environment:
         # Yalnızca iyzico şemasına yetkili kullanıcı
         DATABASE_URL: postgresql://iyzico_app:${IYZICO_DB_PASSWORD:-iyzico_dev_password}@postgres:5432/eticaret?schema=iyzico
-        RABBITMQ_URL: amqp://${RABBITMQ_USER:-eticaret}:${RABBITMQ_PASSWORD:-eticaret_dev_rabbit}@rabbitmq:5672
+        # Kendi kullanıcısı (rabbitmq-init-apps kurar): tanım yapamaz; iyzico.charge-requests'i okur, payments'a yalnız payment.* yayını.
+        RABBITMQ_URL: amqp://${RABBITMQ_IYZICO_USER:-iyzico}:${RABBITMQ_IYZICO_PASSWORD:?RABBITMQ_IYZICO_PASSWORD .env dosyasinda tanimli olmali}@rabbitmq:5672
         INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN .env dosyasinda tanimli olmali}
         IYZIPAY_API_KEY: ${IYZIPAY_API_KEY:-}
         IYZIPAY_SECRET_KEY: ${IYZIPAY_SECRET_KEY:-}
@@ -122,6 +159,8 @@
           condition: service_healthy
         rabbitmq:
           condition: service_healthy
+        rabbitmq-init-apps:
+          condition: service_completed_successfully
       healthcheck:
         test: [ "CMD-SHELL", "wget -qO- http://localhost:8081/health || exit 1" ]
         interval: 5s
@@ -139,7 +178,8 @@
         # GSS Encryption Mode=Disable: alpine imajında Kerberos kütüphanesi yok; Npgsql her bağlantıda
         # denemesin ve loga "libgssapi_krb5.so.2" hatası düşmesin.
         ConnectionStrings__Cargo: Host=postgres;Port=5432;Database=eticaret;Username=cargo_app;Password=${CARGO_DB_PASSWORD:?CARGO_DB_PASSWORD .env dosyasinda tanimli olmali};GSS Encryption Mode=Disable
-        # Kendi kullanıcısı (rabbitmq-init kurar): yalnız cargo.* kaynakları, "cargo" exchange'ine yalnız shipment.* yayını.
+        # Kendi kullanıcısı (rabbitmq-init kurar): tanım yapamaz; cargo.shipment-requests'i okur,
+        # "cargo" exchange'ine yalnız shipment.* ve cargo.retry'a yayın yapar.
         RabbitMq__Url: amqp://${RABBITMQ_CARGO_USER:-cargo}:${RABBITMQ_CARGO_PASSWORD:?RABBITMQ_CARGO_PASSWORD .env dosyasinda tanimli olmali}@rabbitmq:5672
         # Zorunlu, varsayılanı yok. Şu an yalnızca sahte kargo firması (Fake) var.
         Carrier__Provider: Fake
@@ -193,8 +233,14 @@
         # Konsol logu JSON (Elastic Common Schema): makinenin okuyacağı, izleme numarası içeren biçim.
         SPRING_PROFILES_ACTIVE: json-logs
         LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
-        RABBITMQ_USER: ${RABBITMQ_USER:-eticaret}
-        RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-eticaret_dev_rabbit}
+        # Kendi kullanıcısı (rabbitmq-init-apps kurar): tanım yapamaz; yalnız backend.* olay kuyruklarını okur,
+        # payments/cargo'ya yalnız commands.* ve "" ile bekleme/DLQ kuyruklarına yayın yapar.
+        RABBITMQ_BACKEND_USER: ${RABBITMQ_BACKEND_USER:-backend}
+        RABBITMQ_BACKEND_PASSWORD: ${RABBITMQ_BACKEND_PASSWORD:?RABBITMQ_BACKEND_PASSWORD .env dosyasinda tanimli olmali}
+        # Kuyruk derinlikleri (cargo.shipment-requests.dlq, payments.unrouted, cargo.unrouted) yönetim API'sinden
+        # salt okunur panel (monitoring) kullanıcısıyla okunur. Adres varsayılanı http://RABBITMQ_HOST:15672.
+        RABBITMQ_PANEL_USER: ${RABBITMQ_PANEL_USER:-panel}
+        RABBITMQ_PANEL_PASSWORD: ${RABBITMQ_PANEL_PASSWORD:?RABBITMQ_PANEL_PASSWORD .env dosyasinda tanimli olmali}
         INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN .env dosyasinda tanimli olmali}
         APP_FRONTEND_URL: ${APP_FRONTEND_URL:-http://localhost:3000}
       ports:
@@ -206,6 +252,8 @@
           condition: service_healthy
         rabbitmq:
           condition: service_healthy
+        rabbitmq-init-apps:
+          condition: service_completed_successfully
       healthcheck:
         test: [ "CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || exit 1" ]
         interval: 5s
@@ -317,6 +365,8 @@
 
   configs:
     # RabbitMQ paneline şifre girmeden giriş (yalnız yerel geliştirme; panel 127.0.0.1'e açık).
+    # Salt okunur panel kullanıcısıyla (monitoring): kuyruklar ve sayılar görünür; mesaj okuma, yayın ve
+    # tanım değişikliği yapılamaz. Yönetici girişi elle yapılır (http://localhost:15672).
     # Panelin kendi giriş isteğini yapar, sonucu panelin sakladığı yere yazar ve panele geçer.
     # Panelin güvenlik politikası sayfa içi script'e izin vermez; script ayrı dosyada.
     rabbitmq_autologin_page:
@@ -325,7 +375,8 @@
         <script src="js/autologin.js"></script>
     rabbitmq_autologin_script:
       content: |
-        var body = new URLSearchParams({username: "${RABBITMQ_USER:-eticaret}", password: "${RABBITMQ_PASSWORD:-eticaret_dev_rabbit}"});
+        (function () {
+        var body = new URLSearchParams({username: "${RABBITMQ_PANEL_USER:-panel}", password: "${RABBITMQ_PANEL_PASSWORD:?RABBITMQ_PANEL_PASSWORD .env dosyasinda tanimli olmali}"});
         fetch("api/login", {method: "POST", body: body}).then(function (r) { return r.json(); }).then(function (res) {
           if (!res.token) throw new Error(res.reason || "giriş başarısız");
           localStorage.removeItem("rabbitmq.session_expiry");
@@ -333,6 +384,7 @@
           localStorage.setItem("rabbitmq.auth-scheme", res.token.type === "bearer" ? "Bearer" : "Basic");
           location.replace("./#/");
         }).catch(function (e) { document.body.textContent = "RabbitMQ girişi başarısız: " + e.message; });
+        })();
     # pgAdmin'in veritabanına şifre sormadan bağlanması için (şifre .env'den; dosya diske yazılmaz)
     pgadmin_pgpass:
       content: "postgres:5432:*:eticaret_user:${POSTGRES_PASSWORD:-eticaret_dev_password}"

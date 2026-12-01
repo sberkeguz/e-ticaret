@@ -2,6 +2,7 @@ package com.sarikaya.e_ticaret.shipment;
 
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
+import com.sarikaya.e_ticaret.messaging.RabbitQueueDepths;
 import com.sarikaya.e_ticaret.payment.events.PaymentBroker;
 import com.sarikaya.e_ticaret.shipment.entity.ShipmentStatus;
 import com.sarikaya.e_ticaret.shipment.repository.OrderShipmentRepository;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -30,6 +32,7 @@ class ShipmentHealthMetricsTest {
     private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
     private final Channel channel = mock(Channel.class);
     private final OrderShipmentRepository shipments = mock(OrderShipmentRepository.class);
+    private final RabbitQueueDepths depths = mock(RabbitQueueDepths.class);
 
     ShipmentHealthMetricsTest() throws Exception {
         when(rabbit.execute(any())).thenAnswer(invocation -> {
@@ -37,10 +40,11 @@ class ShipmentHealthMetricsTest {
             return callback.doInRabbit(channel);
         });
         AMQP.Queue.DeclareOk events = declareOk(3);
-        AMQP.Queue.DeclareOk commands = declareOk(5);
         when(channel.queueDeclarePassive("backend.shipment-events.dlq")).thenReturn(events);
-        when(channel.queueDeclarePassive("cargo.shipment-requests.dlq")).thenReturn(commands);
-        new ShipmentHealthMetrics(registry, broker, rabbit, shipments);
+        // Backend'in okuma izni olmayan kuyruklar yönetim API'sinden (izleme kullanıcısı) okunur.
+        when(depths.messages("cargo.shipment-requests.dlq")).thenReturn(5L);
+        when(depths.messages("cargo.unrouted")).thenReturn(7L);
+        new ShipmentHealthMetrics(registry, broker, rabbit, shipments, depths);
     }
 
     @Test
@@ -51,13 +55,23 @@ class ShipmentHealthMetricsTest {
         assertEquals(5.0, gauge("shipment.commands.dead_letters"));
     }
 
+    /** cargo exchange'inde hiçbir bağa uymayan mesajlar (cargo.unrouted kuyruğu); 0'dan büyükse Grafana uyarır. */
+    @Test
+    void unroutedMessagesAreMeasuredWhenBrokerIsUp() {
+        when(broker.isUp()).thenReturn(true);
+
+        assertEquals(7.0, gauge("shipment.unrouted.messages"));
+    }
+
     @Test
     void brokerDownGivesNoValueWithoutAsking() {
         when(broker.isUp()).thenReturn(false);
 
         assertTrue(Double.isNaN(gauge("shipment.events.dead_letters")));
         assertTrue(Double.isNaN(gauge("shipment.commands.dead_letters")));
+        assertTrue(Double.isNaN(gauge("shipment.unrouted.messages")));
         verify(rabbit, never()).execute(any());
+        verify(depths, never()).messages(anyString());
     }
 
     @Test

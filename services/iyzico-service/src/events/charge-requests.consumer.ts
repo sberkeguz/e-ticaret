@@ -7,9 +7,8 @@ import { CreatePaymentRequest } from "../api/payment.dto.js";
 import { traceIdFrom } from "../api/trace-ids.js";
 import { APP_CONFIG, type AppConfig } from "../config.js";
 import { PaymentAttemptService } from "../payment/payment-attempt.service.js";
-import { PAYMENTS_EXCHANGE, UNROUTED_EXCHANGE } from "./payment-events.js";
 
-/** Backend'in 2D ödeme komutu (anahtar ve kuyruk adı backend'deki PaymentEventTopology ile aynı). */
+/** Backend'in 2D ödeme komutu (anahtar ve kuyruk adı docker/rabbitmq/init-app-users.sh ile aynı; topolojiyi betik kurar). */
 export const CHARGE_ROUTING_KEY = "commands.payment.charge";
 export const CHARGE_QUEUE = "iyzico.charge-requests";
 const RECONNECT_MS = 5_000;
@@ -64,18 +63,21 @@ export class ChargeRequestsConsumer implements OnApplicationBootstrap, OnModuleD
     await this.connection?.close().catch(() => undefined);
   }
 
+  /**
+   * Bağlanır ve kuyruğu dinlemeye başlar. Kuyruk ve bağı docker/rabbitmq betikleri kurar; burada yalnız
+   * kuyruğun varlığı pasif kontrol edilir (iyzico hiçbir şey tanımlamaz). Kuyruk yoksa ya da bir adım
+   * başarısızsa bağlantı kapatılır (açık kalıp sızmasın) ve 5 sn sonra yeniden denenir.
+   */
   private async start(): Promise<void> {
+    let connection: ChannelModel | undefined;
     try {
-      const connection = await connect(this.config.rabbitmqUrl);
+      connection = await connect(this.config.rabbitmqUrl);
       this.connection = connection;
       connection.on("error", () => undefined);
       connection.on("close", () => this.scheduleReconnect("bağlantı kapandı"));
       const channel = await connection.createChannel();
       this.channel = channel;
-      await channel.assertExchange(UNROUTED_EXCHANGE, "fanout", { durable: true });
-      await channel.assertExchange(PAYMENTS_EXCHANGE, "topic", { durable: true, alternateExchange: UNROUTED_EXCHANGE });
-      await channel.assertQueue(CHARGE_QUEUE, { durable: true });
-      await channel.bindQueue(CHARGE_QUEUE, PAYMENTS_EXCHANGE, CHARGE_ROUTING_KEY);
+      await channel.checkQueue(CHARGE_QUEUE);
       await channel.prefetch(4);
       await channel.consume(CHARGE_QUEUE, (message) => {
         if (message) {
@@ -84,7 +86,14 @@ export class ChargeRequestsConsumer implements OnApplicationBootstrap, OnModuleD
       });
       this.log.log("2D ödeme istekleri dinleniyor (RabbitMQ)");
     } catch (error) {
+      // Önce yeniden denemeyi kur (gerçek sebep loglansın), sonra bağlantıyı kapat: kapanma olayının
+      // tetiklediği ikinci scheduleReconnect, zamanlayıcı zaten kurulu olduğu için hiçbir şey yapmaz.
       this.scheduleReconnect((error as Error).message);
+      if (this.connection === connection) {
+        this.connection = undefined;
+        this.channel = undefined;
+      }
+      await connection?.close().catch(() => undefined);
     }
   }
 

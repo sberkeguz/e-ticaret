@@ -152,7 +152,8 @@ class CargoCrossContractQaTest {
 
     private static String writtenThroughOutbox(ShipmentRequested command) {
         OutboxMessageRepository repository = mock(OutboxMessageRepository.class);
-        OutboxRelay relay = new OutboxRelay(repository, mock(RabbitTemplate.class), mock(TransactionTemplate.class));
+        OutboxRelay relay = new OutboxRelay(repository, mock(RabbitTemplate.class), mock(TransactionTemplate.class),
+            mock(com.sarikaya.e_ticaret.payment.events.PaymentBroker.class));
         relay.enqueue(ID, CargoTopology.EXCHANGE, CargoTopology.SHIPMENT_CREATE_ROUTING_KEY,
                 ShipmentRequested.MESSAGE_TYPE, command);
         ArgumentCaptor<OutboxMessage> saved = ArgumentCaptor.forClass(OutboxMessage.class);

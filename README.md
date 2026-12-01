@@ -14,7 +14,7 @@ Uygulama adresleri:
 - Backend API: http://localhost:8080
 - IyzicoService: http://localhost:8081 (yalnızca bu bilgisayardan; API belgesi: `/swagger-ui`)
 - PostgreSQL: `localhost:5432` (`eticaret` veritabanı)
-- RabbitMQ yönetim arayüzü: http://localhost:15672 (kullanıcı `eticaret`; işlenemeyen mesajlar `backend.payment-events.dlq` kuyruğunda)
+- RabbitMQ yönetim arayüzü: http://localhost:15672 (`/autologin.html` salt okunur `panel` kullanıcısıyla açar; yönetici `RABBITMQ_USER` ile elle girilir; işlenemeyen mesajlar `backend.payment-events.dlq` kuyruğunda). Bkz. [RabbitMQ kullanıcıları](#rabbitmq-kullanıcıları)
 - Grafana (izleme): http://localhost:3001 → *Dashboards › E-ticaret › Ödeme akışı* (giriş gerekmez, yalnızca bu bilgisayardan)
 
 Veritabanı verileri `postgres_data` adlı Docker volume'unda saklanır. Servisleri durdurmak için `Ctrl+C`, arka planda başlatılan servisleri kaldırmak için `docker compose down` kullanın. Veritabanı verilerini de silmek isterseniz `docker compose down -v` çalıştırın.
@@ -52,6 +52,94 @@ docker compose cp docker/postgres/service-roles.sql postgres:/tmp/service-roles.
 docker compose exec postgres psql -U eticaret_user -d eticaret -v backend_password=... -v iyzico_password=... -v cargo_password=... -f /tmp/service-roles.sql
 ```
 
+### RabbitMQ kullanıcıları
+
+Her servis RabbitMQ'ya kendi kullanıcısıyla, yalnız ihtiyaç duyduğu izinlerle bağlanır. Kullanıcıları her
+`docker compose up`'ta `rabbitmq-init` (cargo) ve ardından `rabbitmq-init-apps` (diğerleri) kurar; tekrar
+çalıştırılabilir, parola değişirse günceller. Ayrıntılı izin ve topoloji tablosu `docker/rabbitmq/init-cargo-user.sh`
+ve `docker/rabbitmq/init-app-users.sh` dosyalarının başındadır.
+
+**Topolojinin sahibi bu iki betiktir.** Ortak exchange'leri, kuyrukları ve bağları (`payments*`, `cargo*`,
+`iyzico.charge-requests`, `backend.*`) yalnız onlar yönetici kullanıcısıyla tanımlar; servisler hiçbir şey
+tanımlamaz, yalnız varlığını pasif olarak kontrol eder. Betikler yalnız ekler (PUT/POST): hiçbir kuyruğu ya da
+exchange'i **silmez, boşaltmaz**. Var olan bir nesne farklı ayarlarla duruyorsa RabbitMQ `406` döner, betik durur ve
+servisler başlamaz. Bir nesne sonradan eksik kalırsa (ör. elle silindiyse) servisler veri kaybetmeden bekler
+(ödeme isteği outbox'ta kalır, 2D ödeme baştan reddedilir); topolojiyi yeniden kurmak için:
+
+```bash
+docker compose run --rm rabbitmq-init       # kargo topolojisi ve cargo kullanıcısı
+docker compose run --rm rabbitmq-init-apps  # ödeme topolojisi ve diğer kullanıcılar
+```
+
+(ya da yalnız `docker compose up -d`). Servisler kendiliğinden toparlanır.
+
+İzinler (vhost `/`; ifadeler betiklerdekiyle aynıdır):
+
+| Kullanıcı (`.env`) | Etiket | configure | write | read |
+|---|---|---|---|---|
+| `RABBITMQ_USER` (yönetici) | administrator | `.*` | `.*` | `.*` |
+| `RABBITMQ_BACKEND_USER` (`backend`) | — | `^$` | `^(amq\.default\|payments\|cargo)$` | `^backend\.(payment\|shipment)-events(\.dlq\|\.retry\.[1-3])?$` |
+| `RABBITMQ_IYZICO_USER` (`iyzico`) | — | `^$` | `^payments$` | `^iyzico\.charge-requests$` |
+| `RABBITMQ_CARGO_USER` (`cargo`) | — | `^$` | `^(cargo\|cargo\.retry)$` | `^cargo\.shipment-requests$` |
+| `RABBITMQ_PANEL_USER` (`panel`) | monitoring | `^$` | `^$` | `^$` |
+
+Konu izinleri (topic exchange'lerde yayın anahtarı; kaydı olmayan exchange her anahtara izin verirdi):
+
+| Kullanıcı | Exchange | write | read |
+|---|---|---|---|
+| backend | `payments` | `^commands\.payment\.charge$` | `^$` |
+| backend | `cargo` | `^commands\.shipment\.create$` | `^$` |
+| iyzico | `payments` | `^payment\.[a-z_]+$` | `^$` |
+| cargo | `cargo` | `^shipment\.` | `^$` |
+
+Sonuç olarak: hiçbir servis kullanıcısı exchange/kuyruk tanımlayamaz, silemez ya da bağ kuramaz. Yönetici
+kullanıcısıyla bağlanan servis yoktur; yalnız kurulum betikleri ve elle panel girişi içindir. backend yalnız komut
+yayınlar (`payment.*` / `shipment.*` olayı uyduramaz), kart bilgili `iyzico.charge-requests`'i ve `*.unrouted`
+kuyruklarını okuyamaz; varsayılan exchange (`""`) yazma izni bekleme ve DLQ kuyrukları içindir. Bekleme
+kuyruklarını (`*.retry.1-3`) okuma izni, backend'in açılışta bu kuyrukların var olduğunu pasif olarak kontrol
+edebilmesi içindir (RabbitMQ 4'te pasif kontrol okuma ya da yazma izni ister). backend kuyruk derinliklerini
+yönetim API'sinden salt okunur `panel` kullanıcısıyla okur (`RABBITMQ_PANEL_*` backend'e de verilir). iyzico yalnız
+`payment.*` olayı yayınlar ve yalnız komut kuyruğunu okur. Panel kuyrukları ve mesaj sayılarını (DLQ'lar dahil)
+görür; mesaj okuyamaz, yayınlayamaz, tanım değiştiremez.
+
+`.env` dosyasında şunlar **zorunludur** (varsayılan parola yoktur; biri eksikse `docker compose` başlamaz):
+`RABBITMQ_HOSTNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_BACKEND_PASSWORD`, `RABBITMQ_IYZICO_PASSWORD`,
+`RABBITMQ_PANEL_PASSWORD`, `RABBITMQ_CARGO_PASSWORD`. Kullanıcı adları birbirinden ve `RABBITMQ_USER`'dan farklı
+olmalı ve yalnız harf, rakam, `-`, `_` içermelidir (en fazla 64 karakter). iyzico ve panel parolaları (cargo gibi)
+yalnız harf, rakam, `-` ve `_` içerebilir (bağlantı adresi ve panel giriş betiği içinde giderler).
+
+**`RABBITMQ_HOSTNAME` uyarısı:** RabbitMQ verisini düğüm adına (`rabbit@<hostname>`) bağlı bir klasörde tutar.
+Hostname sabit değilse yeniden oluşturulan konteyner yeni bir adla açılır ve **kuyruklar ile içlerindeki mesajlar
+görünmez olur** (veri birimde durur ama kullanılmaz). Yeni kurulumda `rabbitmq` yazın. Var olan bir kurulumda
+değeri **şu anki ad** olmalıdır (aşağıdaki geçiş). Bu değer sonradan değiştirilmez.
+
+#### Geçiş (var olan kurulum)
+
+Önceki sürümde servisler yönetici kullanıcısıyla bağlanıyordu ve hostname sabit değildi. Bir kez, sırayla
+(`docker compose down -v` **asla** çalıştırmayın; birimdeki eski düğüm klasörleri silinmez):
+
+```bash
+# 1. Şu anki düğüm adını ve kuyrukları kaydet. "rabbit@" sonrasındaki kısım RABBITMQ_HOSTNAME olur.
+docker compose exec rabbitmq rabbitmqctl eval 'node().'
+docker compose exec rabbitmq rabbitmqctl list_queues name messages messages_unacknowledged
+# 2. .env'e ekle: RABBITMQ_HOSTNAME (1. adımdaki ad), RABBITMQ_USER / RABBITMQ_PASSWORD (şu an kullanılan
+#    değerler; önceki varsayılanı kullanıyorsanız onu yazın), RABBITMQ_BACKEND_PASSWORD, RABBITMQ_IYZICO_PASSWORD,
+#    RABBITMQ_PANEL_PASSWORD (rastgele, ör. 32 karakter hex).
+# 3. Yeni sürümle başlat ve doğrula: node() ve kuyruklar 1. adımla aynı olmalı; servis bağlantılarında
+#    yönetici kullanıcısı görünmemeli.
+docker compose up -d --build
+docker compose exec rabbitmq rabbitmqctl eval 'node().'
+docker compose exec rabbitmq rabbitmqctl list_queues name messages messages_unacknowledged
+docker compose exec rabbitmq rabbitmqctl list_users
+docker compose exec rabbitmq rabbitmqctl list_permissions
+docker compose exec rabbitmq rabbitmqctl list_topic_permissions
+docker compose exec rabbitmq rabbitmqctl list_connections user
+# 4. Yönetici parolasını değiştir: ÖNCE RabbitMQ'da, SONRA .env'de, sonra yeniden başlat.
+#    Parola komut satırına yazılmaz (ps / kabuk geçmişi): stdin'den verilir. "eticaret" yerine RABBITMQ_USER.
+printf '%s' "$NEW" | docker compose exec -T rabbitmq rabbitmqctl change_password eticaret
+docker compose up -d
+```
+
 ### Kargo servisi ilk kurulum
 
 cargo-service (`services/cargo-service/`, .NET) için `.env` dosyasında şu değerler **zorunludur**; biri eksikse
@@ -73,9 +161,9 @@ Varsayılan exchange'e (`""`, `amq.default`) yazma izni yoktur; bu yüzden başk
 #### Geçiş: `cargo.shipment-requests` kuyruğunun yeni argümanları
 
 Bu sürümde `cargo.shipment-requests` kuyruğunun `x-dead-letter-exchange` argümanı `""` yerine `cargo.dlx` oldu.
-Broker'da kuyruk eski argümanlarla duruyorsa backend ve cargo-service onu tanımlarken `PRECONDITION_FAILED`
-(406) alır ve komut dinlenmez. RabbitMQ kuyruk argümanını değiştirmeye izin vermez; kuyruk **boşken** silinip
-yeni sürümle yeniden tanımlanmalıdır. Kod kuyruğu kendiliğinden silmez (veri kaybı olmasın diye). Bir kez:
+Broker'da kuyruk eski argümanlarla duruyorsa `rabbitmq-init` onu tanımlarken `PRECONDITION_FAILED` (406) alır ve
+servisler başlamaz. RabbitMQ kuyruk argümanını değiştirmeye izin vermez; kuyruk **boşken** silinip yeni sürümle
+yeniden tanımlanmalıdır. Betik ve kod kuyruğu kendiliğinden silmez (veri kaybı olmasın diye). Bir kez:
 
 ```bash
 # 1. Yeni komut gelmesin, eski cargo-service kuyruğu boşaltsın: önce backend'i durdur, cargo-service (eski sürüm) çalışırken bekle.
@@ -85,7 +173,7 @@ docker compose exec rabbitmq rabbitmqctl list_queues name messages messages_unac
 # 3. cargo-service'i durdur ve kuyruğu YALNIZ BOŞSA sil (--if-empty: mesaj varsa RabbitMQ silmeyi reddeder).
 docker compose stop cargo-service
 docker compose exec rabbitmq rabbitmqctl delete_queue --if-empty cargo.shipment-requests
-# 4. Yeni sürümle başlat: rabbitmq-init izinleri günceller, servisler kuyruğu yeni argümanlarla tanımlar.
+# 4. Yeni sürümle başlat: rabbitmq-init kuyruğu yeni argümanlarla tanımlar ve izinleri günceller.
 docker compose up -d --build
 ```
 

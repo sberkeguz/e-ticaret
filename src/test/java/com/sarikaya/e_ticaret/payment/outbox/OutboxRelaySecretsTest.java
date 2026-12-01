@@ -24,7 +24,8 @@ import static org.mockito.Mockito.verify;
  */
 class OutboxRelaySecretsTest {
     private final OutboxMessageRepository repository = mock(OutboxMessageRepository.class);
-    private final OutboxRelay relay = new OutboxRelay(repository, mock(RabbitTemplate.class), mock(TransactionTemplate.class));
+    private final OutboxRelay relay = new OutboxRelay(repository, mock(RabbitTemplate.class), mock(TransactionTemplate.class),
+            mock(com.sarikaya.e_ticaret.payment.events.PaymentBroker.class));
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test

@@ -34,7 +34,7 @@ class ShipmentAlertMetricNamesQaTest {
     void everyShipmentMetricInAlertsExistsInCode() throws Exception {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         new ShipmentHealthMetrics(registry, mock(PaymentBroker.class), mock(RabbitTemplate.class),
-                mock(OrderShipmentRepository.class));
+                mock(OrderShipmentRepository.class), mock(com.sarikaya.e_ticaret.messaging.RabbitQueueDepths.class));
         new ShipmentEventHandler(mock(ProcessedMessages.class), mock(PaymentRepository.class),
                 mock(OrderRepository.class), mock(OrderShipmentRepository.class), registry);
 
@@ -51,7 +51,7 @@ class ShipmentAlertMetricNamesQaTest {
             used.add(matcher.group(1));
         }
         assertEquals(Set.of("shipment_commands_dead_letters", "shipment_events_dead_letters",
-                "shipment_events_order_conflicts_total", "shipment_requests_stuck"), used);
+                "shipment_events_order_conflicts_total", "shipment_requests_stuck", "shipment_unrouted_messages"), used);
         for (String name : used) {
             assertTrue(exported.contains(name), name + " kodda yok; kayıtlı: " + exported);
         }

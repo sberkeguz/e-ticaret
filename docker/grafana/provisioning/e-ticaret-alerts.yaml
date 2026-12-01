@@ -241,6 +241,98 @@ groups:
               expression: B
               conditions: [ { evaluator: { type: gt, params: [ 30 ] } } ]
 
+      # Backend ölçümü payment.unrouted.messages: payments.unrouted kuyruğundaki mesaj sayısı (pasif sayım).
+      - uid: eticaret-odeme-yonlenemedi
+        title: Ödeme mesajı hiçbir kuyruğa ulaşmadı (payments.unrouted)
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: payments exchange'ine gelen bir ödeme komutu ya da olayı hiçbir kuyruğa yönlenemedi ve payments.unrouted kuyruğunda bekliyor.
+          description: "Genellikle RabbitMQ topolojisi (kuyruk ya da bağ) eksiktir: docker compose run --rm rabbitmq-init-apps ile yeniden kurun. Mesajlar kendiliğinden geri gelmez ve kart bilgisi içerebilir; RabbitMQ panelinden (yönetici girişiyle) inceleyin, silmeyin."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max(payment_unrouted_messages{job="e-ticaret"})
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN } }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [ { evaluator: { type: gt, params: [ 0 ] } } ]
+
+      # iyzico-service ölçümü iyzico.outbox.pending.age.seconds: gönderilmemiş en eski outbox satırının yaşı (sn).
+      - uid: eticaret-iyzico-outbox-bekliyor
+        title: Ödeme sonucu iyzico-service outbox'ında bekliyor
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: iyzico-service outbox'ında 60 saniyeden eski, RabbitMQ'ya gönderilmemiş ödeme olayı var; sipariş durumu ödemenin gerisinde kalıyor.
+          description: "RabbitMQ kapalı, payments exchange'i eksik ya da bir satır reddediliyor olabilir. Ayrıntı: pgAdmin > iyzico.outbox_messages (published_at boş satırlar, last_error ve next_attempt_at sütunları)."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # OTLP adı sonek alabilir (birim); ad kalıbı bu yüzden gevşek tutuldu.
+              expr: max({__name__=~"iyzico_outbox_pending_age_seconds.*", job="iyzico-service"}) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN } }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [ { evaluator: { type: gt, params: [ 60 ] } } ]
+
+      # iyzico-service ölçümü iyzico.outbox.refused: RabbitMQ'nun reddettiği (next_attempt_at dolu) gönderilmemiş satır sayısı.
+      - uid: eticaret-iyzico-outbox-reddedildi
+        title: RabbitMQ iyzico-service'in ödeme olayını reddediyor
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: iyzico-service outbox'ındaki bir veya daha fazla ödeme olayı RabbitMQ tarafından reddedildi (ör. ACCESS_REFUSED); satırlar silinmez, artan aralıklarla yeniden denenir.
+          description: "Genellikle izin ya da konu izni eksiktir: docker compose run --rm rabbitmq-init-apps ile izinleri yeniden kurun. Neden: pgAdmin > iyzico.outbox_messages (last_error sütunu)."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # OTLP adı sonek alabilir (birim/ratio); ad kalıbı bu yüzden gevşek tutuldu.
+              expr: max({__name__=~"iyzico_outbox_refused.*", job="iyzico-service"}) or vector(0)
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN } }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [ { evaluator: { type: gt, params: [ 0 ] } } ]
+
   # Kargo akışı uyarıları. Ölçümler backend'den gelir (shipment/ShipmentHealthMetrics, Micrometer → OTLP).
   - orgId: 1
     name: Kargo akışı
@@ -355,6 +447,36 @@ groups:
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [ { evaluator: { type: gt, params: [ 0 ] } } ]
+
+      # Backend ölçümü shipment.unrouted.messages: cargo.unrouted kuyruğundaki mesaj sayısı (pasif sayım).
+      - uid: eticaret-kargo-yonlenemedi
+        title: Kargo mesajı hiçbir kuyruğa ulaşmadı (cargo.unrouted)
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: cargo exchange'ine gelen bir gönderi komutu ya da kargo olayı hiçbir kuyruğa yönlenemedi ve cargo.unrouted kuyruğunda bekliyor.
+          description: "Genellikle RabbitMQ topolojisi (kuyruk ya da bağ) eksiktir: docker compose run --rm rabbitmq-init ve ardından rabbitmq-init-apps ile yeniden kurun. Mesajlar kendiliğinden geri gelmez; RabbitMQ panelinden (yönetici girişiyle) inceleyin, silmeyin."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max(shipment_unrouted_messages{job="e-ticaret"})
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN } }
           - refId: C
             datasourceUid: __expr__
             model:

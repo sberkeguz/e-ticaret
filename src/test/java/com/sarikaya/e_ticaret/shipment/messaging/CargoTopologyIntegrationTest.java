@@ -3,9 +3,7 @@ package com.sarikaya.e_ticaret.shipment.messaging;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import com.sarikaya.e_ticaret.IntegrationTest;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -17,24 +15,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * Backend'in kargo tanımları cargo-service'inkiyle (services/cargo-service/.../Messaging/CargoTopology.cs)
- * birebir aynıdır: cargo-service'in yaptığı tanımlar backend'inkinden sonra gelse de RabbitMQ
- * PRECONDITION_FAILED vermez. Aşağıdaki argümanlar CargoTopology.DeclareAsync'ten kopyalanmıştır.
+ * Kargo topolojisini kurulum betikleri (docker/rabbitmq/*.sh, TestContainers'ta çalışır) kurar; backend hiçbir
+ * şey tanımlamaz. Betiğin kurduğu nesneler eski cargo-service tanımlarıyla (a9da521'deki CargoTopology.DeclareAsync)
+ * birebir aynıdır: o tanımlar betiğin üstüne yapılsa da RabbitMQ PRECONDITION_FAILED (406) vermez. Canlı broker'daki
+ * kuyruklar o tanımlarla kurulduğu için bu eşitlik göçün şartıdır.
  */
 @IntegrationTest
 class CargoTopologyIntegrationTest {
     @Autowired private RabbitTemplate rabbit;
-    @Autowired private RabbitAdmin admin;
-
-    @BeforeEach
-    void declareBackendTopology() {
-        admin.initialize();
-    }
 
     @Test
-    void cargoServiceDeclarationsAfterBackendDoNotConflict() {
+    void oldCargoServiceDeclarationsOnScriptTopologyDoNotConflict() {
         rabbit.execute(channel -> {
-            // Önce backend'in tanımladığını doğrula (yoksa passive declare kanalı kapatır).
+            // Önce betiğin kurduğunu doğrula (yoksa passive declare kanalı kapatır).
             channel.exchangeDeclarePassive("cargo");
             channel.exchangeDeclarePassive("cargo.unrouted");
             channel.queueDeclarePassive("cargo.unrouted");
@@ -127,7 +120,7 @@ class CargoTopologyIntegrationTest {
         return got;
     }
 
-    /** CargoTopology.DeclareAsync'in birebir Java karşılığı. */
+    /** Eski (a9da521) CargoTopology.DeclareAsync'in birebir Java karşılığı. */
     private static void declareLikeCargoService(Channel channel) throws java.io.IOException {
         channel.exchangeDeclare("cargo.unrouted", "fanout", true, false, null);
         channel.queueDeclare("cargo.unrouted", true, false, false, null);

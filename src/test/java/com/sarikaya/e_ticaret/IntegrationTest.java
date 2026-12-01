@@ -17,6 +17,8 @@ import java.lang.annotation.Target;
 @SpringBootTest(properties = {
         "spring.rabbitmq.listener.simple.auto-startup=false",
         "iyzico-service.url=http://127.0.0.1:1",
+        // Yönetim API'si sorulmaz (ortamda panel şifresi olsa bile geliştirme RabbitMQ'suna istek gitmez).
+        "rabbitmq.monitor.password=",
         // Yalnız test için; .env yüklenmeden de çalışsın ("test-only-jwt-secret-not-for-production!!").
         "jwt.secret=dGVzdC1vbmx5LWp3dC1zZWNyZXQtbm90LWZvci1wcm9kdWN0aW9uISE=",
 })

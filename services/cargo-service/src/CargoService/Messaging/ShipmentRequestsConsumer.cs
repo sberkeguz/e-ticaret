@@ -65,7 +65,9 @@ public sealed class ShipmentRequestsConsumer(
                 // Yayın onayı (publisher confirm): sayaçlı kopya kuyruğa yazıldığı kesinleşmeden aslı ack'lenmez.
                 await using var channel = await connection.CreateChannelAsync(
                     new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
-                await CargoTopology.DeclareAsync(channel, ct);
+                // Topoloji eksikse (kurulum betiği çalışmamış) burada istisna çıkar: kanal kapanır, aşağıdaki
+                // catch uyarı yazar ve döngü ReconnectDelay sonra yeniden dener. Komutlar kuyrukta bekler.
+                await CargoTopology.VerifyAsync(channel, ct);
                 await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: Prefetch, global: false, ct);
 
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

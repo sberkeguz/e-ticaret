@@ -5,8 +5,8 @@ using RabbitMQ.Client;
 namespace CargoService.Tests.Infrastructure;
 
 /// <summary>
-/// Testlerin RabbitMQ'yu doğrudan kullanması için küçük yardımcı: topolojiyi tanımlar, geçici kuyruk
-/// bağlar, mesaj yayınlar ve kuyruktan messageId'ye göre mesaj arar.
+/// Testlerin RabbitMQ'yu yönetici kullanıcıyla doğrudan kullanması için küçük yardımcı: topolojiyi doğrular,
+/// geçici kuyruk bağlar, mesaj yayınlar ve kuyruktan messageId'ye göre mesaj arar.
 /// </summary>
 public sealed class RabbitTestClient : IAsyncDisposable
 {
@@ -24,7 +24,7 @@ public sealed class RabbitTestClient : IAsyncDisposable
         var factory = new ConnectionFactory { Uri = new Uri(containers.RabbitMqUrl) };
         var connection = await factory.CreateConnectionAsync();
         var channel = await connection.CreateChannelAsync();
-        await CargoTopology.DeclareAsync(channel);
+        await CargoTopology.VerifyAsync(channel); // topolojiyi fixture'taki init-cargo-user.sh kurar
         return new RabbitTestClient(connection, channel);
     }
 

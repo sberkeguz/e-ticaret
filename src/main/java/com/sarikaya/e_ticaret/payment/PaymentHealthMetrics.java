@@ -1,8 +1,10 @@
 package com.sarikaya.e_ticaret.payment;
 
+import com.sarikaya.e_ticaret.messaging.RabbitQueueDepths;
 import com.sarikaya.e_ticaret.payment.alerts.PaymentAlertRepository;
 import com.sarikaya.e_ticaret.payment.events.DeadLetters;
 import com.sarikaya.e_ticaret.payment.events.PaymentBroker;
+import com.sarikaya.e_ticaret.payment.events.PaymentEventTopology;
 import com.sarikaya.e_ticaret.payment.outbox.OutboxMessageRepository;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -14,7 +16,7 @@ import java.time.Instant;
 @Component
 class PaymentHealthMetrics {
     PaymentHealthMetrics(MeterRegistry registry, DeadLetters deadLetters, PaymentAlertRepository alerts,
-                         PaymentBroker broker, OutboxMessageRepository outbox) {
+                         PaymentBroker broker, OutboxMessageRepository outbox, RabbitQueueDepths depths) {
         // RabbitMQ kapalıyken sorulmaz: bağlantı denemesi asılı kalır ve tüm ölçümlerin gönderimini geciktirirdi.
         Gauge.builder("payment.events.dead_letters", () -> broker.isUp() ? safely(deadLetters::count) : Double.NaN)
                 .description("DLQ'da bekleyen ödeme olayları")
@@ -31,7 +33,14 @@ class PaymentHealthMetrics {
                 }))
                 .description("Outbox'ta RabbitMQ'ya gönderilmeyi bekleyen en eski mesajın yaşı (sn)")
                 .register(registry);
+        // Backend'in payments.unrouted'a okuma izni yok (kart komutları orada durabilir); sayı yönetim API'sinden
+        // izleme kullanıcısıyla okunur, mesajlara dokunulmaz. Kuyruk yoksa ya da sorulamazsa NaN.
+        Gauge.builder("payment.unrouted.messages", () -> broker.isUp()
+                        ? safely(() -> depths.messages(PaymentEventTopology.UNROUTED_QUEUE)) : Double.NaN)
+                .description("payments exchange'inde hiçbir bağa uymayıp payments.unrouted kuyruğuna düşen mesajlar")
+                .register(registry);
     }
+
 
     private static double safely(java.util.function.LongSupplier read) {
         try {

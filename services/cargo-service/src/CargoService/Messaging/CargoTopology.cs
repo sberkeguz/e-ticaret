@@ -5,9 +5,10 @@ namespace CargoService.Messaging;
 /// <summary>
 /// Kargo mesajlaşma sözleşmesi (v1): exchange, kuyruk ve routing key adları.
 ///
-/// Exchange/kuyruk tanımları idempotenttir; bu servis ve backend AYNI ADLARI AYNI AYARLARLA tanımlar,
-/// hangisi önce açılırsa açılsın uyumludur. Ayarlardan biri farklı olursa RabbitMQ ikinci tanımı
-/// PRECONDITION_FAILED ile reddeder ve kanal kapanır; bu yüzden aşağıdaki argümanlar değiştirilmez.
+/// Topoloji sahibi: <c>docker/rabbitmq/init-cargo-user.sh</c>. Exchange, kuyruk ve bağları yalnız bu
+/// yönetici betiği tanımlar; bu servis hiçbir şey tanımlamaz, yalnız <see cref="VerifyAsync"/> ile var
+/// olduklarını doğrular. Aşağıdaki argümanlar betikteki ve canlı RabbitMQ'daki değerlerle birebir aynıdır;
+/// değiştirilmez (farklı argümanla yeniden tanım PRECONDITION_FAILED ile reddedilir).
 ///
 /// Sürüm kuralı: alanlar silinmez ve anlamı değişmez, yalnızca yeni alan eklenir. Kırıcı değişiklik
 /// gerekirse yeni bir mesaj tipi açılır.
@@ -27,12 +28,12 @@ public static class CargoTopology
     public const string ShipmentCreateRoutingKey = "commands.shipment.create";
 
     /// <summary>
-    /// Komut kuyruğu. Durable; argümanlar <see cref="ShipmentRequestsQueueArguments"/>. Backend de bu
-    /// kuyruğu birebir aynı argümanlarla tanımlar (servis kapalıyken komut kuyrukta bekler).
+    /// Komut kuyruğu. Durable; argümanlar <see cref="ShipmentRequestsQueueArguments"/>. Kurulum betiği
+    /// tanımlar; servis kapalıyken komut kuyrukta bekler.
     /// </summary>
     public const string ShipmentRequestsQueue = "cargo.shipment-requests";
 
-    /// <summary>Reddedilen (bozuk) komutların düştüğü kuyruk; durable, argümansız. Bu servis tanımlar.</summary>
+    /// <summary>Reddedilen (bozuk) komutların düştüğü kuyruk; durable, argümansız. Kurulum betiği tanımlar.</summary>
     public const string ShipmentRequestsDeadLetterQueue = ShipmentRequestsQueue + ".dlq";
 
     /// <summary>
@@ -60,7 +61,7 @@ public static class CargoTopology
     public const string ShipmentFailed = "shipment.failed";
 
     /// <summary>
-    /// <see cref="ShipmentRequestsQueue"/> argümanları — backend ile birebir aynı olmalıdır:
+    /// <see cref="ShipmentRequestsQueue"/> argümanları — kurulum betiğiyle birebir aynı olmalıdır:
     /// <c>x-dead-letter-exchange = "cargo.dlx"</c> (<see cref="DeadLetterExchange"/>) ve
     /// <c>x-dead-letter-routing-key = "cargo.shipment-requests.dlq"</c>. Reddedilen mesaj böylece
     /// DLX'teki tek bağ üzerinden DLQ kuyruğuna gider.
@@ -71,24 +72,21 @@ public static class CargoTopology
         ["x-dead-letter-routing-key"] = ShipmentRequestsDeadLetterQueue,
     };
 
-    /// <summary>Bütün exchange, kuyruk ve bağları tanımlar (zaten varsa bir şey değişmez).</summary>
-    public static async Task DeclareAsync(IChannel channel, CancellationToken ct = default)
+    /// <summary>
+    /// Servisin doğrudan kullandığı adların var olduğunu pasif tanımla (passive declare) doğrular: yayın
+    /// yaptığı <see cref="Exchange"/> ve <see cref="RetryExchange"/>, tükettiği <see cref="ShipmentRequestsQueue"/>.
+    /// Hiçbir şey oluşturmaz ya da değiştirmez. Eksik bir ad varsa RabbitMQ 404 NOT_FOUND ile kanalı kapatır ve
+    /// bu metot istisna fırlatır; çağıran (tüketici ve outbox relay) bekleyip yeniden dener, mesaj ve satır
+    /// kaybolmaz.
+    ///
+    /// Diğer adlar (cargo.unrouted, cargo.dlx, DLQ) burada denetlenemez: RabbitMQ 4 pasif tanıma da izin
+    /// arar ve cargo kullanıcısının bu adlarda hiçbir izni olmadığından 403 ACCESS_REFUSED döner. Pasif tanım
+    /// argümanları ve bağları da denetlemez; bunların doğruluğu kurulum betiğinin sorumluluğudur.
+    /// </summary>
+    public static async Task VerifyAsync(IChannel channel, CancellationToken ct = default)
     {
-        await channel.ExchangeDeclareAsync(UnroutedExchange, ExchangeType.Fanout, durable: true, autoDelete: false, cancellationToken: ct);
-        await channel.QueueDeclareAsync(UnroutedQueue, durable: true, exclusive: false, autoDelete: false, cancellationToken: ct);
-        await channel.QueueBindAsync(UnroutedQueue, UnroutedExchange, "", cancellationToken: ct);
-
-        await channel.ExchangeDeclareAsync(Exchange, ExchangeType.Topic, durable: true, autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["alternate-exchange"] = UnroutedExchange }, cancellationToken: ct);
-
-        await channel.ExchangeDeclareAsync(DeadLetterExchange, ExchangeType.Direct, durable: true, autoDelete: false, cancellationToken: ct);
-        await channel.ExchangeDeclareAsync(RetryExchange, ExchangeType.Direct, durable: true, autoDelete: false, cancellationToken: ct);
-
-        await channel.QueueDeclareAsync(ShipmentRequestsDeadLetterQueue, durable: true, exclusive: false, autoDelete: false, cancellationToken: ct);
-        await channel.QueueBindAsync(ShipmentRequestsDeadLetterQueue, DeadLetterExchange, ShipmentRequestsDeadLetterQueue, cancellationToken: ct);
-        await channel.QueueDeclareAsync(ShipmentRequestsQueue, durable: true, exclusive: false, autoDelete: false,
-            arguments: ShipmentRequestsQueueArguments, cancellationToken: ct);
-        await channel.QueueBindAsync(ShipmentRequestsQueue, Exchange, ShipmentCreateRoutingKey, cancellationToken: ct);
-        await channel.QueueBindAsync(ShipmentRequestsQueue, RetryExchange, ShipmentRequestsQueue, cancellationToken: ct);
+        await channel.ExchangeDeclarePassiveAsync(Exchange, ct);
+        await channel.ExchangeDeclarePassiveAsync(RetryExchange, ct);
+        await channel.QueueDeclarePassiveAsync(ShipmentRequestsQueue, ct);
     }
 }

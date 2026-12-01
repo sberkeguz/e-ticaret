@@ -225,8 +225,10 @@ public sealed partial class OutboxRelay(
         var channel = await connection.CreateChannelAsync(
             new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true),
             ct);
-        await CargoTopology.DeclareAsync(channel, ct);
         _channel = channel;
+        // Topoloji eksikse (kurulum betiği çalışmamış) istisna çıkar: RabbitMQ kanalı kapatır, çağıran satırları
+        // yayınlamadan bırakıp DropChannelAsync ile kanalı atar; satırlar sonraki turda yeniden denenir.
+        await CargoTopology.VerifyAsync(channel, ct);
         return channel;
     }
 

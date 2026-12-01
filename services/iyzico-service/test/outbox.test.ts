@@ -24,7 +24,7 @@ describe("outbox", () => {
 
   beforeAll(async () => {
     // Zamanlayıcıyı çok yavaş kuruyoruz; relay'i testte elle tetikleyeceğiz.
-    ({ app, iyzico } = await createTestApp({ rabbitmqUrl: inject("rabbitmqUrl"), outboxIntervalMs: 3_600_000 }));
+    ({ app, iyzico } = await createTestApp({ rabbitmqUrl: inject("iyzicoRabbitmqUrl"), outboxIntervalMs: 3_600_000 }));
     payments = app.get(PaymentAttemptService);
     store = app.get(AttemptStore);
     db = app.get(PrismaService);
@@ -33,7 +33,7 @@ describe("outbox", () => {
     // Backend'in kuyruğunu taklit eden bir test kuyruğu.
     broker = await connect(inject("rabbitmqUrl"));
     const channel = await broker.createChannel();
-    await relay.publishPending(); // exchange'leri tanımlatır
+    await relay.publishPending(); // önceki dosyalardan kalanları boşaltır (exchange'leri betikler kurar)
     await channel.assertQueue(TEST_QUEUE, { durable: true });
     await channel.bindQueue(TEST_QUEUE, PAYMENTS_EXCHANGE, "payment.#");
     await channel.close();
@@ -61,6 +61,9 @@ describe("outbox", () => {
     expect(event.data).toMatchObject({ attemptId: paid.attemptId, status: "SUCCEEDED", amount: "42.50", currency: "TRY" });
     expect(JSON.stringify(event)).not.toContain("5528790000000008");
     expect(rows[0].publishedAt).toBeNull();
+    // Aynı denemenin olayları relay'de sırayla gider: satır denemesini kolon olarak da taşır.
+    expect(rows[0].attemptId).toBe(paid.attemptId);
+    expect(rows[0].nextAttemptAt).toBeNull();
   });
 
   it("ara durumlar olay üretmez; reddedilen ödeme PaymentFailed üretir", async () => {
@@ -104,7 +107,7 @@ describe("outbox", () => {
 
   it("RabbitMQ'ya ulaşılamazsa olay outbox'ta bekler, bağlantı gelince gönderilir", async () => {
     const paid = (await payments.start(newKey(), TRACE, paymentRequest(newOrderId(), 20))).view;
-    const goodUrl = inject("rabbitmqUrl");
+    const goodUrl = inject("iyzicoRabbitmqUrl");
 
     await setRabbitUrl(relay, "amqp://guest:guest@127.0.0.1:1");
     expect(await relay.publishPending()).toBe(0);

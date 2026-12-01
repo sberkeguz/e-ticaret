@@ -86,10 +86,11 @@ Write-Host "Mağaza / admin paneli : http://localhost:3000"
 Write-Host "Backend (Swagger)     : http://localhost:8080/swagger-ui.html"
 Write-Host "Grafana               : http://localhost:3001"
 Write-Host "pgAdmin               : http://localhost:5050 (giriş gerekmez)"
-Write-Host "RabbitMQ paneli       : http://localhost:15672 (otomatik giriş)"
+Write-Host "RabbitMQ paneli       : http://localhost:15672 (otomatik giriş: salt okunur panel kullanıcısı; yönetici girişi elle)"
 Write-Host "ngrok                 : $NgrokUrl"
 
-# Paneller giriş yapılmış açılır: Grafana ve pgAdmin girişsiz, RabbitMQ autologin sayfasıyla.
+# Paneller giriş yapılmış açılır: Grafana ve pgAdmin girişsiz, RabbitMQ autologin sayfasıyla salt okunur
+# panel kullanıcısına (kuyruklar ve sayılar görünür; mesaj okuma/yayın yok). Yönetici girişi elle yapılır.
 Start-Process "http://localhost:3000"
 Start-Process "http://localhost:15672/autologin.html"
 Start-Process "http://localhost:3001"

@@ -2,29 +2,128 @@ using System.Text;
 using CargoService.Messaging;
 using CargoService.Tests.Infrastructure;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 
 namespace CargoService.Tests;
 
 /// <summary>
 /// cargo kullanıcısının RabbitMQ izinleri (docker/rabbitmq/init-cargo-user.sh, fixture'da gerçek betik
-/// çalışır) ile topolojinin uyumu: servis kendi tanımlarını yapabilir, ama varsayılan exchange ("")
-/// üzerinden başka servislerin kuyruklarına (ör. iyzico.charge-requests) mesaj bırakamaz.
+/// çalışır) ile topolojinin uyumu. Topolojiyi betik kurar; servis yalnız pasif olarak doğrular. cargo
+/// kullanıcısı hiçbir exchange/kuyruk tanımlayamaz, silemez, bağlayamaz; "cargo.unrouted"u okuyamaz ve
+/// varsayılan exchange ("") üzerinden başka servislerin kuyruklarına (ör. iyzico.charge-requests) mesaj
+/// bırakamaz. Yapabildikleri: "cargo"ya shipment.* yayını, komut kuyruğunu tüketmek ve cargo.retry'a yeniden yayın.
 /// </summary>
 [Collection("Integration")]
 public sealed class RabbitPermissionsTests(ContainersFixture containers)
 {
     private const ushort AccessRefused = 403;
 
+    public static TheoryData<string> Exchanges =>
+        [CargoTopology.Exchange, CargoTopology.UnroutedExchange, CargoTopology.DeadLetterExchange, CargoTopology.RetryExchange];
+
+    public static TheoryData<string> Queues =>
+        [CargoTopology.UnroutedQueue, CargoTopology.ShipmentRequestsQueue, CargoTopology.ShipmentRequestsDeadLetterQueue];
+
     [Fact]
-    public async Task Cargo_kullanıcısı_topolojiyi_tanımlayabilir()
+    public async Task Cargo_kullanıcısı_topolojiyi_doğrulayabilir()
     {
         await using var connection = await ConnectAsCargoAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
 
-        await CargoTopology.DeclareAsync(channel, Ct);
+        await CargoTopology.VerifyAsync(channel, Ct);
 
         Assert.True(channel.IsOpen);
+    }
+
+    [Theory]
+    [MemberData(nameof(Exchanges))]
+    public async Task Cargo_kullanıcısı_exchange_silemez(string exchange) =>
+        await AssertRefusedAsync(channel => channel.ExchangeDeleteAsync(exchange, cancellationToken: Ct));
+
+    [Theory]
+    [MemberData(nameof(Queues))]
+    public async Task Cargo_kullanıcısı_kuyruk_silemez(string queue) =>
+        await AssertRefusedAsync(channel => channel.QueueDeleteAsync(queue, cancellationToken: Ct));
+
+    /// <summary>Var olanla birebir aynı ayarlarla bile aktif tanım reddedilir (configure izni yok).</summary>
+    [Theory]
+    [MemberData(nameof(Exchanges))]
+    [InlineData("cargo.kendi-exchangei")]
+    public async Task Cargo_kullanıcısı_exchange_tanımlayamaz(string exchange)
+    {
+        var (type, arguments) = exchange switch
+        {
+            CargoTopology.Exchange => (ExchangeType.Topic,
+                new Dictionary<string, object?> { ["alternate-exchange"] = CargoTopology.UnroutedExchange }),
+            CargoTopology.UnroutedExchange => (ExchangeType.Fanout, null),
+            _ => (ExchangeType.Direct, (Dictionary<string, object?>?)null),
+        };
+        await AssertRefusedAsync(channel => channel.ExchangeDeclareAsync(exchange, type, durable: true,
+            autoDelete: false, arguments: arguments, cancellationToken: Ct));
+    }
+
+    [Theory]
+    [MemberData(nameof(Queues))]
+    [InlineData("cargo.kendi-kuyrugu")]
+    [InlineData("")] // sunucu adlı (amq.gen-*) geçici kuyruk da tanımlanamaz
+    public async Task Cargo_kullanıcısı_kuyruk_tanımlayamaz(string queue)
+    {
+        var arguments = queue == CargoTopology.ShipmentRequestsQueue ? CargoTopology.ShipmentRequestsQueueArguments : null;
+        var temporary = queue == "";
+        await AssertRefusedAsync(channel => channel.QueueDeclareAsync(queue, durable: !temporary, exclusive: temporary,
+            autoDelete: temporary, arguments: arguments, cancellationToken: Ct));
+    }
+
+    /// <summary>
+    /// Bağ kuramaz ve var olan bağı sökemez: ne bir kuyruğu komutlara bağlayabilir, ne exchange'den
+    /// exchange'e bağ kurabilir, ne de komut kuyruğunun bağını kaldırıp komutları cargo.unrouted'a düşürebilir.
+    /// </summary>
+    [Theory]
+    [InlineData("kuyruk-bagi-unrouted")]
+    [InlineData("kuyruk-bagi-komut-kuyrugu")]
+    [InlineData("exchange-bagi")]
+    [InlineData("bag-sokme")]
+    public async Task Cargo_kullanıcısı_bağ_kuramaz_ve_sökemez(string kind) =>
+        await AssertRefusedAsync(channel => kind switch
+        {
+            "kuyruk-bagi-unrouted" => channel.QueueBindAsync(CargoTopology.UnroutedQueue, CargoTopology.Exchange,
+                "commands.#", cancellationToken: Ct),
+            "kuyruk-bagi-komut-kuyrugu" => channel.QueueBindAsync(CargoTopology.ShipmentRequestsQueue,
+                CargoTopology.Exchange, "#", cancellationToken: Ct),
+            "exchange-bagi" => channel.ExchangeBindAsync(CargoTopology.RetryExchange, CargoTopology.Exchange,
+                "commands.#", cancellationToken: Ct),
+            _ => channel.QueueUnbindAsync(CargoTopology.ShipmentRequestsQueue, CargoTopology.Exchange,
+                CargoTopology.ShipmentCreateRoutingKey, cancellationToken: Ct),
+        });
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("consume")]
+    [InlineData("purge")]
+    public async Task Cargo_kullanıcısı_cargo_unroutedı_okuyamaz(string kind) =>
+        await AssertRefusedAsync(channel => kind switch
+        {
+            "get" => channel.BasicGetAsync(CargoTopology.UnroutedQueue, autoAck: false, Ct),
+            "consume" => channel.BasicConsumeAsync(CargoTopology.UnroutedQueue, autoAck: false,
+                new AsyncEventingBasicConsumer(channel), Ct),
+            _ => channel.QueuePurgeAsync(CargoTopology.UnroutedQueue, Ct),
+        });
+
+    [Fact]
+    public async Task Cargo_kullanıcısı_shipment_olayı_yayınlayabilir()
+    {
+        await using var admin = await RabbitTestClient.ConnectAsync(containers);
+        var routingKey = $"shipment.test.izin.{Guid.NewGuid():N}";
+        var queue = await admin.BindTemporaryQueueAsync(routingKey);
+        await using var connection = await ConnectAsCargoAsync();
+        await using var channel = await ConfirmChannelAsync(connection);
+        var messageId = Guid.NewGuid().ToString();
+
+        await channel.BasicPublishAsync(CargoTopology.Exchange, routingKey, mandatory: true,
+            new BasicProperties { MessageId = messageId }, Encoding.UTF8.GetBytes("{}"), Ct);
+
+        Assert.NotNull(await admin.FindAsync(queue, messageId));
     }
 
     [Theory]
@@ -109,6 +208,17 @@ public sealed class RabbitPermissionsTests(ContainersFixture containers)
         await Assert.ThrowsAsync<PublishReturnException>(async () =>
             await channel.BasicPublishAsync(CargoTopology.RetryExchange, "bagi-olmayan-anahtar", mandatory: true,
                 new BasicProperties(), Encoding.UTF8.GetBytes("{}"), Ct));
+    }
+
+    /// <summary>İşlemi cargo kullanıcısıyla yeni bir kanalda dener; RabbitMQ'nun 403 ile kanalı kapattığını doğrular.</summary>
+    private async Task AssertRefusedAsync(Func<IChannel, Task> action)
+    {
+        await using var connection = await ConnectAsCargoAsync();
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
+
+        await Assert.ThrowsAnyAsync<OperationInterruptedException>(() => action(channel));
+
+        Assert.Equal(AccessRefused, channel.CloseReason?.ReplyCode);
     }
 
     private async Task<IConnection> ConnectAsCargoAsync() =>

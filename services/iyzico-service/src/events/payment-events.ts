@@ -95,6 +95,8 @@ function buildRow(attempt: PaymentAttempt, sequence: number, event: { type: stri
   };
   return {
     id: messageId,
+    // Relay aynı denemenin olaylarını bu kolona göre sırayla gönderir (bkz. OutboxRelay.publishBatch).
+    attemptId: attempt.id,
     exchange: PAYMENTS_EXCHANGE,
     routingKey: event.routingKey,
     type: event.type,
