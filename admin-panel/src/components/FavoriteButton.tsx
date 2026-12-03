@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { toggleFavorite } from "../favorites";
 import useFavorites from "../useFavorites";
+import useLoginGate from "../useLoginGate";
 
 interface FavoriteButtonProps {
     product: { id: number; name?: string };
@@ -11,15 +12,19 @@ export default function FavoriteButton({ product, showLabel = false }: FavoriteB
     const { ids, error } = useFavorites();
     const [saveError, setSaveError] = useState("");
     const selected = ids.includes(String(product.id));
+    const requireLogin = useLoginGate();
 
     const toggle = (event: MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
-        try {
-            toggleFavorite(product.id);
-            setSaveError("");
-        } catch {
-            setSaveError("Favori kaydedilemedi. Tarayıcı depolama ayarlarınızı kontrol edin.");
-        }
+        // Misafir giriş sayfasına gider; girişten sonra bu sayfaya döner.
+        requireLogin(() => {
+            try {
+                toggleFavorite(product.id);
+                setSaveError("");
+            } catch {
+                setSaveError("Favori kaydedilemedi. Tarayıcı depolama ayarlarınızı kontrol edin.");
+            }
+        });
     };
 
     return (

@@ -8,12 +8,16 @@ import AddToCart from "../components/AddToCart";
 import StoreHeader from "../components/StoreHeader";
 import StoreProduct from "../components/StoreProduct";
 import FavoriteButton from "../components/FavoriteButton";
+import { ReviewSection, ReviewSummaryLine } from "../components/reviews";
+import { stockLabel } from "../stockLabel";
+import useLoginGate from "../useLoginGate";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 
 export default function ProductDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
+    const requireLogin = useLoginGate();
     const [product, setProduct] = useState<ProductResponse | null>(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(true);
@@ -106,13 +110,11 @@ export default function ProductDetail() {
                             <h1 className="page-title">{product.name}{product.testProduct && <span className="badge badge-amber test-badge" title="Bu ürünü sadece yöneticiler görür">Test ürünü</span>}</h1>
                             {product.brandName && <div className="section-caption">Marka: <strong>{product.brandName}</strong></div>}
                             <div className="store-price" style={{ fontSize: 28 }}>{money(product.price)}</div>
-                            <span className={`store-stock${stock <= 0 ? " out" : ""}`}>{stock > 0 ? `Stokta ${stock} adet` : "Tükendi"}</span>
-                            <div className="rating-stars" aria-label="Henüz değerlendirme yok">
-                                {"★★★★★"}
-                            </div>
+                            <span className={`store-stock${stock <= 0 ? " out" : ""}`}>{stockLabel(stock)}</span>
+                            <ReviewSummaryLine productId={product.id} />
                             <div className="product-actions">
                                 <AddToCart product={product} />
-                                <button className="button button-primary" disabled={stock <= 0} onClick={() => { if (addToCart(product)) void navigate("/checkout"); }}>
+                                <button className="button button-primary" disabled={stock <= 0} onClick={() => requireLogin(() => { if (addToCart(product)) void navigate("/checkout"); })}>
                                     Hemen al
                                 </button>
                             </div>
@@ -137,7 +139,7 @@ export default function ProductDetail() {
                                             <li>Ürün: {product.name}</li>
                                             {product.brandName && <li>Marka: {product.brandName}</li>}
                                             {product.origin && <li>Üretim yeri: {product.origin}</li>}
-                                            <li>{stock > 0 ? `Stokta ${stock} adet bulunmaktadır.` : "Bu ürün şu anda tükendi."}</li>
+                                            <li>{stock > 0 ? `${stockLabel(stock)}.` : "Bu ürün şu anda tükendi."}</li>
                                             {trail.length > 0 && <li>Kategori: {trail.map((crumb) => crumb.name).join(" › ")}</li>}
                                         </ul>
                                     </div>
@@ -151,6 +153,7 @@ export default function ProductDetail() {
                             )}
                         </div>
                     </section>
+                    <ReviewSection productId={product.id} />
                     {similar.length > 0 && (
                         <section style={{ marginTop: 28 }}>
                             <h2 className="section-title">Benzer ürünler</h2>

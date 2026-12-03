@@ -62,6 +62,14 @@ builder.Services.AddSingleton<ICarrierGateway>(services => CargoOptions.From(ser
     : throw new InvalidOperationException(
         "Carrier:Provider için kargo firması bağlantısı yok; şu an yalnızca \"Fake\" destekleniyor."));
 
+// GEÇİCİ (gerçek kargo bağlanınca silinecek): sahte firmada otomatik teslim. Yalnızca Provider=Fake ve
+// Carrier:Fake:AutoDeliverAfter verilmişken kaydedilir; aksi hâlde iş hiç yoktur.
+if (FakeAutoDelivery.IsEnabled(builder.Configuration.GetSection("Carrier").Get<CarrierSettings>() ?? new()))
+{
+    builder.Services.AddSingleton<FakeAutoDelivery>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<FakeAutoDelivery>());
+}
+
 // Hazır olma yalnızca veritabanına bağlıdır; RabbitMQ kapalıyken de servis "ready" sayılır
 // (outbox mesajları birikir, bağlantı gelince yayınlanır).
 builder.Services.AddHealthChecks()
@@ -84,6 +92,15 @@ if (app.Environment.IsProduction() && CargoOptions.From(app.Services).Carrier.Is
 {
     app.Logger.LogWarning(
         "Production ortamında Carrier:Provider=Fake (sahte kargo firması) seçili: gönderiler gerçek bir kargo firmasına iletilmez");
+}
+
+// GEÇİCİ (gerçek kargo bağlanınca silinecek): otomatik teslim açıksa her açılışta uyarı loglanır.
+if (FakeAutoDelivery.IsEnabled(CargoOptions.From(app.Services).Carrier))
+{
+    app.Logger.LogWarning(
+        "GEÇİCİ: sahte kargo gönderileri açıldıktan {AutoDeliverAfter} sonra otomatik teslim edilir " +
+        "(Carrier:Fake:AutoDeliverAfter); gerçek kargo bağlanınca kaldırılacak",
+        CargoOptions.From(app.Services).Carrier.Fake.AutoDeliverAfter);
 }
 
 await app.RunAsync();

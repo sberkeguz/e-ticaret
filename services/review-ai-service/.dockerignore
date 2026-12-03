@@ -1,0 +1,28 @@
+# İmaja yalnız requirements.txt, app/ ve contract/ girer (Dockerfile). Geri kalanı derleme bağlamına da gönderilmez.
+training
+data
+datasets
+models
+notebooks
+tests
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.ipynb_checkpoints
+**/*.pt
+**/*.bin
+**/*.safetensors
+**/*.onnx
+# Gizli dosyalar her klasörde dışarıda (kalıplar bağlam köküne göredir: yalnız ".env" app/.env'i kaçırırdı;
+# "**/" kökü de kapsar). Servisin .env.example'ı yok; eklenirse "!**/.env.example" ile geri alınmalı.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+README.md
+Dockerfile
+.dockerignore

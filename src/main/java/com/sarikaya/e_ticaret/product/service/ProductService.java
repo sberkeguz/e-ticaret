@@ -6,6 +6,8 @@ import com.sarikaya.e_ticaret.category.repository.CategoryRepository;
 import com.sarikaya.e_ticaret.exception.ResourceNotFoundException;
 import com.sarikaya.e_ticaret.product.dto.ProductRequest;
 import com.sarikaya.e_ticaret.product.dto.ProductResponse;
+import com.sarikaya.e_ticaret.review.entity.ProductReviewStats;
+import com.sarikaya.e_ticaret.review.repository.ProductReviewStatsRepository;
 import com.sarikaya.e_ticaret.product.entity.Product;
 import com.sarikaya.e_ticaret.product.repository.ProductRepository;
 import com.sarikaya.e_ticaret.product.dto.ProductPageResponse;
@@ -14,6 +16,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.stream.Collectors;
+import java.util.function.Function;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.List;
 
@@ -24,13 +29,16 @@ public class ProductService {
     private final CategoryRepository categoryRepository;
     private final BrandRepository brandRepository;
     private final CartItemRepository cartItems;
+    private final ProductReviewStatsRepository reviewStats;
 
     public ProductService(ProductRepository productRepository, CategoryRepository categoryRepository,
-                          BrandRepository brandRepository, CartItemRepository cartItems) {
+                          BrandRepository brandRepository, CartItemRepository cartItems,
+                          ProductReviewStatsRepository reviewStats) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
         this.brandRepository = brandRepository;
         this.cartItems = cartItems;
+        this.reviewStats = reviewStats;
     }
 
     @Transactional(readOnly = true)
@@ -42,9 +50,7 @@ public class ProductService {
             products = productRepository.findAllByActiveTrueAndTestProductFalse();
         }
 
-        return products.stream()
-                .map(ProductResponse::from)
-                .toList();
+        return withRatings(products);
     }
 
     /** Mağaza listesi: filtreler veritabanında uygulanır, sonuç sayfa sayfa döner (en fazla 60'ar). */
@@ -52,7 +58,7 @@ public class ProductService {
     public ProductPageResponse search(ProductSearch search, int page, int size) {
         var found = productRepository.findAll(search.toSpecification(),
                 PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, MAX_PAGE_SIZE), Sort.by("id")));
-        return new ProductPageResponse(found.getContent().stream().map(ProductResponse::from).toList(),
+        return new ProductPageResponse(withRatings(found.getContent()),
                 found.getNumber(), found.getSize(), found.getTotalElements(), found.getTotalPages());
     }
 
@@ -67,7 +73,18 @@ public class ProductService {
             throw new ResourceNotFoundException("Ürün bulunamadı.");
         }
 
-        return ProductResponse.from(product);
+        return withRatings(List.of(product)).getFirst();
+    }
+
+    /** Ürünlerin yorum sayılarını tek sorguda okur (ürün başına sorgu yok); yorumsuz ürün null/0 alır. */
+    private List<ProductResponse> withRatings(List<Product> products) {
+        if (products.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ProductReviewStats> stats = reviewStats
+                .findAllByProductIdIn(products.stream().map(Product::getId).toList()).stream()
+                .collect(Collectors.toMap(ProductReviewStats::getProductId, Function.identity()));
+        return products.stream().map(p -> ProductResponse.from(p, stats.get(p.getId()))).toList();
     }
 
     @Transactional
@@ -84,7 +101,7 @@ public class ProductService {
         Product saved = productRepository.save(product);
         // Stok düşürüldüyse sepetler yeni stoğa uydurulur (tükendiyse ürün sepetlerden çıkar).
         cartItems.fitToStock(saved.getId(), saved.getStock() == null ? 0 : saved.getStock(), null);
-        return ProductResponse.from(saved);
+        return withRatings(List.of(saved)).getFirst();
     }
 
     /** Satıştan kalkan ürün bütün sepetlerden de çıkar. */

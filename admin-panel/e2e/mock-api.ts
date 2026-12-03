@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import type {
     AdminOrderResponse, CartItemResponse, OrderResponse, OrderStatus, PaymentResult, ProductResponse, ProfileResponse, Role,
 } from "../src/types/api";
+import { handleReviewRoute, newReviewMock, type ReviewMock } from "./mock-reviews";
 
 /** Sahte backend'in vereceği tek cevap. `body` metinse JSON olmayan (HTML) cevap gider. */
 export interface MockAnswer { status: number; body: unknown }
@@ -46,6 +47,21 @@ export interface MockState {
     statusPatchAnswers: (MockAnswer | { gate: Promise<MockAnswer> })[];
     /** Gelen durum değiştirme istekleri. */
     statusPatches: { id: number; status: OrderStatus }[];
+    /** Ürün yorumları (e2e/mock-reviews.ts). */
+    reviews: ReviewMock;
+    /** Misafir: tarayıcıda oturum yok, yenileme reddedilir; POST /api/auth/login oturumu açar. */
+    guest: boolean;
+    /** Oturum düşmüş: tarayıcı girişli sanır ama yenileme reddedilir (yeniden giriş gerekir). */
+    refreshFails: boolean;
+    /**
+     * Erişim token'ının süresi dolmuş: token'lı istek (auth uçları hariç) 401 TOKEN_INVALID alır,
+     * başarılı yenileme bunu kapatır (gerçek backend'deki JwtAuthFilter gibi).
+     */
+    tokenExpired: boolean;
+    /** Misafirken Authorization başlığıyla gelen istekler (boş olmalı). */
+    guestRequestsWithToken: string[];
+    /** POST /api/auth/register gövdeleri. */
+    registrations: { username: string }[];
     unknown: string[];
 }
 
@@ -105,6 +121,12 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         shipmentAnswers: [],
         statusPatchAnswers: [],
         statusPatches: [],
+        reviews: newReviewMock(),
+        guest: false,
+        refreshFails: false,
+        tokenExpired: false,
+        guestRequestsWithToken: [],
+        registrations: [],
         unknown: [],
         ...overrides,
     };
@@ -149,16 +171,30 @@ const cartResponse = (state: MockState): CartItemResponse[] => state.cart.flatMa
     return item ? [{ productId: item.id, name: item.name, price: item.price, imageUrl: null, stock: item.stock, quantity: line.quantity }] : [];
 });
 
-/** Oturum açık başlar (yenileme çereziyle token alınır) ve tüm /api istekleri sahte backend'e gider. */
+/**
+ * Gerçek backend'deki gibi (SecurityConfig) herkese açık uçlar: giriş/kayıt, kategori/marka listesi,
+ * ürün okuma (GET) ve ürün yorumlarının listesi/özeti (GET). Geri kalan her şey Authorization başlığı
+ * ister; yoksa kodsuz 403 döner.
+ */
+const isPublic = (method: string, path: string): boolean => path.startsWith("/api/auth/")
+    || path.startsWith("/api/user/")
+    || (method === "GET" && /^\/api\/products(\/search|\/\d+)?$/.test(path))
+    || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path));
+
+/**
+ * Oturum açık başlar (yenileme çereziyle token alınır) ve tüm /api istekleri sahte backend'e gider.
+ * state.guest ise oturumsuz (misafir) başlar.
+ */
 export async function mockBackend(page: Page, state: MockState): Promise<MockState> {
-    await page.addInitScript(({ username, role }) => {
+    await page.addInitScript(({ username, role, guest }) => {
         if (!sessionStorage.getItem("e2e-started")) {
             sessionStorage.setItem("e2e-started", "1");
             localStorage.clear();
+            if (guest) return;
             localStorage.setItem("username", username);
             localStorage.setItem("role", role);
         }
-    }, { username: state.username, role: state.role });
+    }, { username: state.username, role: state.role, guest: state.guest });
 
     // Türkiye il/ilçe/mahalle listesi (dış servis).
     await page.route("https://api.turkiyeapi.dev/**", (route) => {
@@ -175,6 +211,25 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
         const method = request.method();
         const body = request.postData() ? JSON.parse(request.postData() as string) : {};
         let match: RegExpMatchArray | null;
+        const hasToken = Boolean(request.headers()["authorization"]);
+        if (state.guest && hasToken) state.guestRequestsWithToken.push(`${method} ${path}`);
+
+        if (path === "/api/auth/refresh" && (state.guest || state.refreshFails)) {
+            return json(route, { status: 401, code: "UNAUTHORIZED", message: "Oturum yok" }, 401);
+        }
+        if (path === "/api/auth/register" && method === "POST") {
+            state.registrations.push({ username: body.username });
+            return json(route, { status: "ok", message: "Kayıt başarılı" });
+        }
+        if (path === "/api/auth/login" || path === "/api/auth/refresh") {
+            state.guest = false;
+            state.refreshFails = false;
+            state.tokenExpired = false;
+        }
+        if (hasToken && state.tokenExpired && !path.startsWith("/api/auth/")) {
+            return json(route, { status: 401, code: "TOKEN_INVALID", message: "Oturumunuzun süresi doldu. Lütfen tekrar giriş yapın." }, 401);
+        }
+        if (!hasToken && !isPublic(method, path)) return route.fulfill({ status: 403, body: "" });
 
         if (path === "/api/auth/refresh" || path === "/api/auth/login") {
             return json(route, { status: "ok", role: state.role, message: "", username: state.username }, 200,
@@ -254,6 +309,8 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
                 ? json(route, updated, 202)
                 : json(route, { status: 404, code: "RESOURCE_NOT_FOUND", message: "Sipariş bulunamadı." }, 404);
         }
+
+        if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
 
         state.unknown.push(`${method} ${path}`);
         return json(route, { status: 404, code: "NOT_FOUND", message: "Testte tanımsız istek" }, 404);

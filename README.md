@@ -55,20 +55,23 @@ docker compose exec postgres psql -U eticaret_user -d eticaret -v backend_passwo
 ### RabbitMQ kullanıcıları
 
 Her servis RabbitMQ'ya kendi kullanıcısıyla, yalnız ihtiyaç duyduğu izinlerle bağlanır. Kullanıcıları her
-`docker compose up`'ta `rabbitmq-init` (cargo) ve ardından `rabbitmq-init-apps` (diğerleri) kurar; tekrar
-çalıştırılabilir, parola değişirse günceller. Ayrıntılı izin ve topoloji tablosu `docker/rabbitmq/init-cargo-user.sh`
-ve `docker/rabbitmq/init-app-users.sh` dosyalarının başındadır.
+`docker compose up`'ta `rabbitmq-init` (cargo) ve ardından `rabbitmq-init-apps` (backend, iyzico, panel) kurar;
+`rabbitmq-init-review-ai` (yorum yapay zekâsı) bunlardan bağımsız, sırasız çalışır ve onlar onu beklemez. Hepsi
+tekrar çalıştırılabilir, parola değişirse günceller. Ayrıntılı izin ve
+topoloji tablosu `docker/rabbitmq/init-cargo-user.sh`, `docker/rabbitmq/init-review-ai-user.sh` ve
+`docker/rabbitmq/init-app-users.sh` dosyalarının başındadır.
 
-**Topolojinin sahibi bu iki betiktir.** Ortak exchange'leri, kuyrukları ve bağları (`payments*`, `cargo*`,
-`iyzico.charge-requests`, `backend.*`) yalnız onlar yönetici kullanıcısıyla tanımlar; servisler hiçbir şey
+**Topolojinin sahibi bu üç betiktir.** Ortak exchange'leri, kuyrukları ve bağları (`payments*`, `cargo*`,
+`reviews*`, `iyzico.charge-requests`, `review-ai.*`, `backend.*`) yalnız onlar yönetici kullanıcısıyla tanımlar; servisler hiçbir şey
 tanımlamaz, yalnız varlığını pasif olarak kontrol eder. Betikler yalnız ekler (PUT/POST): hiçbir kuyruğu ya da
 exchange'i **silmez, boşaltmaz**. Var olan bir nesne farklı ayarlarla duruyorsa RabbitMQ `406` döner, betik durur ve
-servisler başlamaz. Bir nesne sonradan eksik kalırsa (ör. elle silindiyse) servisler veri kaybetmeden bekler
+ona bağlı servisler başlamaz (yorum betiği düşerse yalnız `review-ai-service`). Bir nesne sonradan eksik kalırsa (ör. elle silindiyse) servisler veri kaybetmeden bekler
 (ödeme isteği outbox'ta kalır, 2D ödeme baştan reddedilir); topolojiyi yeniden kurmak için:
 
 ```bash
-docker compose run --rm rabbitmq-init       # kargo topolojisi ve cargo kullanıcısı
-docker compose run --rm rabbitmq-init-apps  # ödeme topolojisi ve diğer kullanıcılar
+docker compose run --rm rabbitmq-init            # kargo topolojisi ve cargo kullanıcısı
+docker compose run --rm rabbitmq-init-review-ai  # yorum yapay zekâsı topolojisi ve review_ai kullanıcısı
+docker compose run --rm rabbitmq-init-apps       # ödeme topolojisi ve diğer kullanıcılar
 ```
 
 (ya da yalnız `docker compose up -d`). Servisler kendiliğinden toparlanır.
@@ -78,9 +81,10 @@ docker compose run --rm rabbitmq-init-apps  # ödeme topolojisi ve diğer kullan
 | Kullanıcı (`.env`) | Etiket | configure | write | read |
 |---|---|---|---|---|
 | `RABBITMQ_USER` (yönetici) | administrator | `.*` | `.*` | `.*` |
-| `RABBITMQ_BACKEND_USER` (`backend`) | — | `^$` | `^(amq\.default\|payments\|cargo)$` | `^backend\.(payment\|shipment)-events(\.dlq\|\.retry\.[1-3])?$` |
+| `RABBITMQ_BACKEND_USER` (`backend`) | — | `^$` | `^(amq\.default\|payments\|cargo\|reviews)$` | `^backend\.(payment\|shipment\|review-ai)-events(\.dlq\|\.retry\.[1-3])?$` |
 | `RABBITMQ_IYZICO_USER` (`iyzico`) | — | `^$` | `^payments$` | `^iyzico\.charge-requests$` |
 | `RABBITMQ_CARGO_USER` (`cargo`) | — | `^$` | `^(cargo\|cargo\.retry)$` | `^cargo\.shipment-requests$` |
+| `RABBITMQ_REVIEW_AI_USER` (`review_ai`) | — | `^$` | `^reviews$` | `^review-ai\.summary-requests$` |
 | `RABBITMQ_PANEL_USER` (`panel`) | monitoring | `^$` | `^$` | `^$` |
 
 Konu izinleri (topic exchange'lerde yayın anahtarı; kaydı olmayan exchange her anahtara izin verirdi):
@@ -89,8 +93,10 @@ Konu izinleri (topic exchange'lerde yayın anahtarı; kaydı olmayan exchange he
 |---|---|---|---|
 | backend | `payments` | `^commands\.payment\.charge$` | `^$` |
 | backend | `cargo` | `^commands\.shipment\.create$` | `^$` |
+| backend | `reviews` | `^commands\.review-summary\.generate$` | `^$` |
 | iyzico | `payments` | `^payment\.[a-z_]+$` | `^$` |
 | cargo | `cargo` | `^shipment\.` | `^$` |
+| review_ai | `reviews` | `^review\.summary\.(generated\|failed)$` | `^$` |
 
 Sonuç olarak: hiçbir servis kullanıcısı exchange/kuyruk tanımlayamaz, silemez ya da bağ kuramaz. Yönetici
 kullanıcısıyla bağlanan servis yoktur; yalnız kurulum betikleri ve elle panel girişi içindir. backend yalnız komut
@@ -100,13 +106,36 @@ kuyruklarını (`*.retry.1-3`) okuma izni, backend'in açılışta bu kuyruklar�
 edebilmesi içindir (RabbitMQ 4'te pasif kontrol okuma ya da yazma izni ister). backend kuyruk derinliklerini
 yönetim API'sinden salt okunur `panel` kullanıcısıyla okur (`RABBITMQ_PANEL_*` backend'e de verilir). iyzico yalnız
 `payment.*` olayı yayınlar ve yalnız komut kuyruğunu okur. Panel kuyrukları ve mesaj sayılarını (DLQ'lar dahil)
-görür; mesaj okuyamaz, yayınlayamaz, tanım değiştiremez.
+görür; mesaj okuyamaz, yayınlayamaz, tanım değiştiremez. review_ai yalnız özet komut kuyruğunu okur ve `reviews`
+exchange'ine yalnız `review.summary.generated` / `review.summary.failed` yayınlar; ödeme, kargo ve backend
+kuyruklarına erişemez, varsayılan exchange'e yazamaz. Yorum topolojisi ödeme topolojisinden ayrıdır: `reviews*`,
+`review-ai.*` ve `backend.review-ai-events*` nesnelerini yalnız `init-review-ai-user.sh` kurar; `init-app-users.sh`
+onlara dokunmaz, yalnız backend'in bu nesnelerdeki izinlerini yazar. RabbitMQ konu iznini yalnız var olan
+exchange için kaydettiğinden backend'in `reviews` konu iznini iki betik de yazar: `init-app-users.sh` exchange
+varsa, `init-review-ai-user.sh` exchange'i kurduktan hemen sonra backend kullanıcısı varsa. Sıra ne olursa olsun
+ikisi de bitince kayıt vardır.
+Yorum kurulumu düşse de ödeme, kargo ve backend kurulur ve başlar; backend'in açılış kontrolü (`BrokerTopology`)
+yorum nesnelerini sormaz, onlar eksik olsa da ödeme "kapalı" görünmez. En kötü durumda yapay zekâ özeti üretilmez.
 
 `.env` dosyasında şunlar **zorunludur** (varsayılan parola yoktur; biri eksikse `docker compose` başlamaz):
 `RABBITMQ_HOSTNAME`, `RABBITMQ_PASSWORD`, `RABBITMQ_BACKEND_PASSWORD`, `RABBITMQ_IYZICO_PASSWORD`,
-`RABBITMQ_PANEL_PASSWORD`, `RABBITMQ_CARGO_PASSWORD`. Kullanıcı adları birbirinden ve `RABBITMQ_USER`'dan farklı
-olmalı ve yalnız harf, rakam, `-`, `_` içermelidir (en fazla 64 karakter). iyzico ve panel parolaları (cargo gibi)
-yalnız harf, rakam, `-` ve `_` içerebilir (bağlantı adresi ve panel giriş betiği içinde giderler).
+`RABBITMQ_PANEL_PASSWORD`, `RABBITMQ_CARGO_PASSWORD`. `RABBITMQ_REVIEW_AI_PASSWORD` da gereklidir ama eksikse
+yalnız `rabbitmq-init-review-ai` "REVIEW_AI_PASSWORD gerekli" diyerek düşer (`review-ai-service` başlamaz, diğer
+servisler etkilenmez). Kullanıcı adları birbirinden
+ve `RABBITMQ_USER`'dan farklı olmalı ve yalnız harf, rakam, `-`, `_` içermelidir (en fazla 64 karakter).
+`RABBITMQ_REVIEW_AI_USER` başka bir kullanıcının adıyla aynıysa yalnız `rabbitmq-init-review-ai` durur ve o
+kullanıcıya dokunmaz; ödeme kurulumu (`rabbitmq-init-apps`) bu adı denetlemez ve yine çalışır. iyzico,
+panel ve review_ai parolaları (cargo gibi) yalnız harf, rakam, `-` ve `_` içerebilir (bağlantı adresi ve panel giriş
+betiği içinde giderler). `RABBITMQ_REVIEW_AI_PASSWORD`, `review-ai-service` (`ai` profili) çalıştırılmasa da
+verilmelidir: kullanıcısını ve yorum topolojisini her `up`'ta `rabbitmq-init-review-ai` kurar.
+
+**`REVIEW_AI_ENABLED` (varsayılan `false`):** backend'in yapay zekâ özeti isteği göndermesini açar (yalnız `true`).
+Kapalıyken hiçbir istek gönderilmez ve işaretlenmez; saklanan geçerli özet gösterilmeye devam eder. Sonradan açılınca
+bekleyen ürünler (tur başına en çok 20) gönderilir. `review-ai-service` çalışmıyorken kapalı bırakın.
+
+Yorum yapay zekâsı kuyruklarının hepsinde süre, adet ve bayt sınırı vardır (toplam en çok 33 MiB; tablo
+`docker/rabbitmq/init-review-ai-user.sh` başında): dolarsa mesaj atılır ya da istek reddedilir, ödeme ve kargo kuyrukları
+etkilenmez. Bu kuyruklar farklı ayarla zaten kuruluysa `rabbitmq-init-review-ai` hata verip durur (kuyruğa dokunmaz).
 
 **`RABBITMQ_HOSTNAME` uyarısı:** RabbitMQ verisini düğüm adına (`rabbit@<hostname>`) bağlı bir klasörde tutar.
 Hostname sabit değilse yeniden oluşturulan konteyner yeni bir adla açılır ve **kuyruklar ile içlerindeki mesajlar

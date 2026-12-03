@@ -1,5 +1,6 @@
 package com.sarikaya.e_ticaret.payment.outbox;
 
+import com.sarikaya.e_ticaret.messaging.ConfirmedPublisher;
 import com.sarikaya.e_ticaret.payment.events.PaymentBroker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,11 +120,7 @@ public class OutboxRelay {
         for (OutboxMessage message : batch) {
             message.setAttempts(message.getAttempts() + 1);
             try {
-                rabbit.invoke(operations -> {
-                    operations.send(message.getExchange(), message.getRoutingKey(), toAmqp(message));
-                    operations.waitForConfirmsOrDie(5_000);
-                    return null;
-                });
+                ConfirmedPublisher.send(rabbit, message.getExchange(), message.getRoutingKey(), toAmqp(message), 5_000);
             } catch (RuntimeException failure) {
                 // Bu ve sonraki mesajlar outbox'ta kalır (sıra korunur); bir sonraki turda tekrar denenir.
                 String error = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();

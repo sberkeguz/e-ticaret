@@ -71,6 +71,7 @@ public sealed class HardeningIntegrationTests(ContainersFixture containers)
     public async Task Uzun_süredir_değişmeyen_DELIVERY_FAILED_gönderi_sorgulanmaz_yenisi_sorgulanır()
     {
         await using var app = TestApp.For(containers, FastSettings());
+        _ = app.Services; // host açılır, migration'lar uygulanır (SQL'den önce tablolar olsun)
         var stale = await InsertAsync(containers, "DELIVERY_FAILED", trackingNumber: $"TKH{NewOrderId()}");
         var recent = await InsertAsync(containers, "DELIVERY_FAILED", trackingNumber: $"TKH{NewOrderId()}");
         await Db.ExecuteAsync(containers,

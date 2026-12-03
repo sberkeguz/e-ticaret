@@ -47,11 +47,15 @@ public sealed class FakeCarrierGateway(
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<CargoDbContext>();
             var now = DateTimeOffset.UtcNow;
-            // Anahtar zaten varsa yeni gönderi açılmaz (sıradan bir numara harcanabilir; önemsiz).
+            // GEÇİCİ: Carrier:Fake:AutoDeliverAfter verilmişse yeni gönderi o süre sonra otomatik teslim
+            // edilecek diye işaretlenir (FakeAutoDelivery); verilmemişse NULL.
+            var autoDeliverAt = now + options.Value.Carrier.Fake.AutoDeliverAfter;
+            // Anahtar zaten varsa yeni gönderi açılmaz (sıradan bir numara harcanabilir; önemsiz) ve mevcut
+            // satırın auto_deliver_at değeri değişmez.
             await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO cargo.fake_carrier_shipments (idempotency_key, tracking_number, status, created_at, updated_at)
+                INSERT INTO cargo.fake_carrier_shipments (idempotency_key, tracking_number, status, created_at, updated_at, auto_deliver_at)
                 VALUES ({idempotencyKey}, 'TK' || lpad(nextval('cargo.fake_carrier_tracking_seq')::text, 10, '0'),
-                        {InitialStatus}, {now}, {now})
+                        {InitialStatus}, {now}, {now}, {autoDeliverAt})
                 ON CONFLICT (idempotency_key) DO NOTHING
                 """, ct);
             trackingNumber = await db.FakeCarrierShipments.AsNoTracking()

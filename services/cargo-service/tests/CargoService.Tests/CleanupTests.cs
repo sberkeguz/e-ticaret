@@ -35,6 +35,7 @@ public sealed class CleanupTests(ContainersFixture containers)
     public async Task Eski_inbox_ve_yayınlanmış_outbox_satırları_silinir_yenileri_ve_yayınlanmamışlar_kalır()
     {
         await using var app = TestApp.For(containers);
+        _ = app.Services; // host açılır, migration'lar uygulanır (SQL'den önce tablolar olsun)
         var oldProcessed = await InsertProcessedAsync(TimeSpan.FromDays(15));
         var newProcessed = await InsertProcessedAsync(TimeSpan.FromDays(13));
         var oldPublished = await InsertOutboxAsync(TimeSpan.FromDays(8), published: true);
@@ -57,6 +58,7 @@ public sealed class CleanupTests(ContainersFixture containers)
     public async Task Teslimden_30_gün_sonra_alıcı_bilgisi_silinir_daha_yeni_ya_da_teslim_edilmemiş_gönderide_kalır()
     {
         await using var app = TestApp.For(containers);
+        _ = app.Services; // host açılır, migration'lar uygulanır (SQL'den önce tablolar olsun)
         var oldDelivered = await InsertAsync(containers, "DELIVERED", trackingNumber: $"TKC{NewOrderId()}",
             deliveredAt: DateTimeOffset.UtcNow.AddDays(-31));
         var recentDelivered = await InsertAsync(containers, "DELIVERED", trackingNumber: $"TKC{NewOrderId()}",

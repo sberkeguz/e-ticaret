@@ -117,4 +117,73 @@ public sealed class ConfigTests
         Assert.NotNull(ex);
         Assert.Contains("Workers:StaleRecipientRetention", ex.ToString());
     }
+
+    [Theory]
+    [InlineData("00:00:00")]
+    [InlineData("00:00:00.999")]
+    [InlineData("-00:00:20")]
+    [InlineData("1.00:00:01")]
+    public void Otomatik_teslim_süresi_1_sn_ile_1_gün_dışındaysa_uygulama_açılmaz(string autoDeliverAfter)
+    {
+        using var app = new TestApp(Settings(("Carrier:Fake:AutoDeliverAfter", autoDeliverAfter)));
+
+        var ex = Record.Exception(() => app.CreateClient());
+
+        Assert.NotNull(ex);
+        Assert.Contains("Carrier:Fake:AutoDeliverAfter", ex.ToString());
+    }
+
+    [Theory]
+    [InlineData("00:00:01")]
+    [InlineData("00:00:20")]
+    [InlineData("1.00:00:00")]
+    public void Otomatik_teslim_süresi_sınırlar_içindeyse_açılır_ve_GEÇİCİ_uyarısı_loglanır(string autoDeliverAfter)
+    {
+        var logs = new LogCapture();
+        using var app = new TestApp(Settings(("Carrier:Fake:AutoDeliverAfter", autoDeliverAfter)), logs);
+
+        Assert.Null(Record.Exception(() => app.CreateClient()));
+        Assert.Contains(logs.Lines, line => line.StartsWith("Warning") && line.Contains("GEÇİCİ")
+            && line.Contains("Carrier:Fake:AutoDeliverAfter"));
+    }
+
+    /// <summary>Yalnız Development: ortam adı verilmemişse (varsayılan Production) ya da başka bir adsa açılmaz.</summary>
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    [InlineData("Testing")]
+    [InlineData("Prod")]
+    public void Otomatik_teslim_Development_dışında_verilirse_uygulama_açılmaz(string environment)
+    {
+        using var app = new TestApp(Settings(
+            ("environment", environment),
+            ("Carrier:Fake:AutoDeliverAfter", "00:00:20")));
+
+        var ex = Record.Exception(() => app.CreateClient());
+
+        Assert.NotNull(ex);
+        Assert.Contains("Carrier:Fake:AutoDeliverAfter yalnızca Development", ex.ToString());
+    }
+
+    [Fact]
+    public void Otomatik_teslim_süresi_20_yazılırsa_hata_mesajı_doğru_biçimi_söyler()
+    {
+        // "20" TimeSpan olarak 20 gündür; reddedilir ve mesaj doğru yazımı gösterir.
+        using var app = new TestApp(Settings(("Carrier:Fake:AutoDeliverAfter", "20")));
+
+        var ex = Record.Exception(() => app.CreateClient());
+
+        Assert.NotNull(ex);
+        Assert.Contains("20 saniye için 00:00:20 yazın", ex.ToString());
+    }
+
+    [Fact]
+    public void Otomatik_teslim_ayarı_yoksa_GEÇİCİ_uyarısı_loglanmaz()
+    {
+        var logs = new LogCapture();
+        using var app = new TestApp(Settings(), logs);
+
+        app.CreateClient();
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("GEÇİCİ"));
+    }
 }

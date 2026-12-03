@@ -60,7 +60,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Servislerin RabbitMQ kullanıcıları ve dar izinleri (docker/rabbitmq/init-app-users.sh).
- * Compose'daki gibi önce init-cargo-user.sh, sonra init-app-users.sh (iki kez: tekrar çalıştırılabilir olmalı)
+ * Compose'daki gibi önce init-cargo-user.sh ve init-review-ai-user.sh, sonra init-app-users.sh (yorum ve uygulama
+ * betikleri iki kez: tekrar çalıştırılabilir olmalı)
  * curl kapsayıcısında gerçek betiklerle çalışır. Backend Spring bağlamı "backend" kullanıcısıyla bağlanır;
  * böylece uygulamanın kendi kodu (topoloji doğrulama, outbox, tekrar deneme, DLQ, ölçümler) bu izinlerle denenir.
  * Topolojiyi yalnızca betikler kurar (RabbitTestBroker); backend hiçbir şey tanımlamaz.
@@ -309,7 +310,8 @@ class RabbitPermissionsIntegrationTest {
         HttpResponse<String> response = panel("GET", "/api/queues/%2F", null);
         assertEquals(200, response.statusCode());
         for (String queue : new String[]{PaymentEventTopology.DEAD_LETTER_QUEUE, CargoTopology.EVENTS_DEAD_LETTER_QUEUE,
-                CargoTopology.SHIPMENT_REQUESTS_DEAD_LETTER_QUEUE}) {
+                CargoTopology.SHIPMENT_REQUESTS_DEAD_LETTER_QUEUE, "backend.review-ai-events.dlq",
+                "review-ai.summary-requests.dlq"}) {
             assertTrue(response.body().contains("\"name\":\"" + queue + "\""), queue + " panelde görünmeli");
         }
     }

@@ -2,6 +2,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { clearSessionStorage } from "../favorites";
 import { logoutSession } from "../session";
 import type { ReactNode } from "react";
+import { PendingReviewsBadge } from "./reviews";
 
 const navigation = [
     { to: "/admin", label: "Genel Bakış", icon: "⌂", end: true },
@@ -10,6 +11,7 @@ const navigation = [
     { to: "/admin/brand", label: "Markalar", icon: "✧" },
     { to: "/admin/orders", label: "Siparişler", icon: "▤" },
     { to: "/admin/users", label: "Kullanıcılar", icon: "♙" },
+    { to: "/admin/reviews", label: "Yorumlar", icon: "✎" },
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
@@ -20,7 +22,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     const logout = async () => {
         await logoutSession();
         clearSessionStorage();
-        void navigate("/login");
+        // Çıkıştan sonra mağaza misafir olarak açılır.
+        void navigate("/home");
     };
 
     return (
@@ -44,6 +47,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                         >
                             <span className="side-icon" aria-hidden="true">{item.icon}</span>
                             {item.label}
+                            {item.to === "/admin/reviews" && <PendingReviewsBadge />}
                         </NavLink>
                     ))}
                 </nav>

@@ -37,7 +37,8 @@ public sealed class TestApp(IReadOnlyDictionary<string, string?> settings, LogCa
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        // GEÇİCİ otomatik teslim yalnızca Development ortamında açılabilir.
+        builder.UseEnvironment(settings.ContainsKey("Carrier:Fake:AutoDeliverAfter") ? "Development" : "Testing");
         builder.UseSetting("Workers:Enabled", "false");
         foreach (var (key, value) in settings)
         {

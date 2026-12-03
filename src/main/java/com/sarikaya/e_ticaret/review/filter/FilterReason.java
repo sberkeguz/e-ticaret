@@ -1,0 +1,26 @@
+package com.sarikaya.e_ticaret.review.filter;
+
+import com.sarikaya.e_ticaret.review.entity.RejectReason;
+
+/**
+ * Filtrenin yorumu incelemeye düşürme sebebi. Yorumda yalnızca bu kod saklanır, yakalanan metin saklanmaz.
+ * Kullanıcıya gösterilecek kısa açıklama, karşılık gelen ret sebebinden gelir.
+ */
+public enum FilterReason {
+    PROFANITY(RejectReason.INAPPROPRIATE),
+    LINK(RejectReason.LINK),
+    CONTACT(RejectReason.CONTACT),
+    REPEATED_CHARS(RejectReason.FORMAT),
+    ALL_CAPS(RejectReason.FORMAT);
+
+    private final RejectReason rejectReason;
+
+    FilterReason(RejectReason rejectReason) {
+        this.rejectReason = rejectReason;
+    }
+
+    /** Admin reddederken önerilecek ve kullanıcıya gösterilecek sebep. */
+    public RejectReason rejectReason() {
+        return rejectReason;
+    }
+}

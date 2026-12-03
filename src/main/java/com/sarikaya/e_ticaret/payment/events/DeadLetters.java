@@ -3,6 +3,7 @@ package com.sarikaya.e_ticaret.payment.events;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
+import com.sarikaya.e_ticaret.messaging.ConfirmedPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -86,7 +87,9 @@ public class DeadLetters {
     }
 
     private Boolean take(String messageId, MessageAction action) {
-        return rabbit.execute(channel -> {
+        return rabbit.execute(proxy -> {
+            // Alma, yayın, onay ve ack aynı gerçek kanalda: kapanırsa hata olur, mesaj DLQ'da kalır.
+            Channel channel = ConfirmedPublisher.openRawChannel(proxy);
             List<Long> others = new ArrayList<>();
             try {
                 for (int i = 0; i < 10_000; i++) {

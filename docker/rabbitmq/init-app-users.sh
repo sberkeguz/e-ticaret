@@ -1,9 +1,13 @@
 #!/bin/sh
 # Ödeme tarafının ORTAK RabbitMQ topolojisini ve backend, iyzico-service ve yönetim paneli kullanıcılarını
 # kurar (her "up"ta çalışır, tekrar çalıştırılabilir). Yönetim HTTP API'si yönetici kullanıcıyla
-# (RABBITMQ_ADMIN_USER) kullanılır; yöneticiye ve cargo kullanıcısına dokunulmaz.
-# init-cargo-user.sh'den SONRA çalışır: backend.shipment-events, onun tanımladığı "cargo" exchange'ine bağlanır
-# (cargo yoksa bağ 404 ile düşer ve betik durur).
+# (RABBITMQ_ADMIN_USER) kullanılır; yöneticiye, cargo ve review_ai kullanıcılarına dokunulmaz.
+# init-cargo-user.sh'den SONRA çalışır: backend.shipment-events onun tanımladığı "cargo" exchange'ine bağlanır
+# (exchange yoksa bağ 404 ile düşer ve betik durur).
+# Yorum yapay zekâsı nesnelerine (reviews*, backend.review-ai-events grubu) bu betik DOKUNMAZ; onları
+# init-review-ai-user.sh kurar. Yorum kurulumu düşse ya da hiç çalışmasa da bu betik ve ödeme/kargo çalışır.
+# Burada yalnız backend'in o nesnelerdeki izinleri yazılır: vhost izni (nesnenin var olmasını gerektirmez) ve
+# "reviews" konu izni (yalnız exchange varsa; yoksa kaydı init-review-ai-user.sh yazar, bkz. betiğin sonu).
 #
 # Topolojinin sahibi bu betiklerdir: servisler (backend, iyzico-service) yalnız pasif kontrol yapar, hiçbir
 # şey tanımlamaz. Yalnız PUT/POST kullanılır; SİLME (DELETE) ve BOŞALTMA (purge) YOKTUR. Var olan bir kuyruk
@@ -11,7 +15,8 @@
 # kaybı yerine durma). Ayarlar eski koddaki tanımlarla (PaymentEventTopology.java, CargoTopology.java,
 # charge-requests.consumer.ts, outbox-relay.ts; a9da521) birebir aynıdır.
 #
-# Topoloji (vhost "/"; "Q" = backend.payment-events ve backend.shipment-events için ayrı ayrı):
+# Topoloji (vhost "/"; "Q" = backend.payment-events ve backend.shipment-events için ayrı ayrı; aynı kalıptaki
+# backend.review-ai-events grubunu init-review-ai-user.sh kurar):
 #   exchange payments.unrouted     fanout
 #   queue    payments.unrouted     argümansız; payments.unrouted'a "" ile bağlı
 #   exchange payments              topic, alternate-exchange = payments.unrouted
@@ -26,15 +31,17 @@
 # backend (etiket yok, yalnız AMQP)
 #   configure  ^$                          → tanımlayamaz, silemez, bağlayamaz
 #   write      amq.default                 → bekleme kuyruklarına / DLQ'ya yazma, DLQ'dan tekrar işleme ("")
-#              payments, cargo             → komut yayını (konu izniyle yalnız commands.* anahtarı)
-#   read       backend.{payment,shipment}-events[.dlq] → tüketim, DLQ'dan basicGet
-#              backend.{payment,shipment}-events.retry.1-3 → yalnız pasif varlık kontrolü (rabbitmq 4'te pasif
+#              payments, cargo, reviews    → komut yayını (konu izniyle yalnız commands.* anahtarı)
+#   read       backend.{payment,shipment,review-ai}-events[.dlq] → tüketim, DLQ'dan basicGet
+#              backend.{payment,shipment,review-ai}-events.retry.1-3 → yalnız pasif varlık kontrolü (rabbitmq 4'te pasif
 #                                          declare okuma ya da yazma izni ister); eksik bekleme kuyruğuna ""
 #                                          ile yapılan yayın onaylanıp kaybolurdu. Kart bilgisi içermez.
-#              iyzico.charge-requests YOK (kart bilgili ödeme komutları), *.unrouted YOK
-#   topic      payments: write ^commands\.payment\.charge$   read ^$
-#              cargo:    write ^commands\.shipment\.create$  read ^$
-#              → backend payments/cargo exchange'lerine payment.* / shipment.* YAYINLAYAMAZ.
+#              iyzico.charge-requests YOK (kart bilgili ödeme komutları), *.unrouted YOK,
+#              review-ai.summary-requests YOK (yapay zekâ servisinin komut kuyruğu)
+#   topic      payments: write ^commands\.payment\.charge$          read ^$
+#              cargo:    write ^commands\.shipment\.create$         read ^$
+#              reviews:  write ^commands\.review-summary\.generate$ read ^$
+#              → backend payments/cargo/reviews exchange'lerine payment.* / shipment.* / review.summary.* YAYINLAYAMAZ.
 #              Kabul edilen risk: amq.default yazma izni (tekrar deneme/DLQ için şart) ile backend kendi
 #              backend.*-events kuyruklarına doğrudan mesaj bırakabilir. Bu şifre backend veritabanı şifresiyle
 #              aynı yerde durur; onu ele geçiren siparişi zaten doğrudan değiştirebilir.
@@ -58,7 +65,9 @@ set -eu
 : "${IYZICO_PASSWORD:?IYZICO_PASSWORD gerekli}"
 : "${PANEL_USER:?PANEL_USER gerekli}"
 : "${PANEL_PASSWORD:?PANEL_PASSWORD gerekli}"
-# Yalnız ad çakışması kontrolü için (cargo kullanıcısını init-cargo-user.sh kurar).
+# Yalnız ad çakışması kontrolü için (cargo kullanıcısını init-cargo-user.sh kurar; şifresi bu betiğe verilmez).
+# review_ai adı burada denetlenmez: yorum yapay zekâsı ayarı hiçbir koşulda ödeme kurulumunu durduramaz. Çakışmayı
+# init-review-ai-user.sh her şeyden önce denetler ve yalnız kendisi durur; o kullanıcıya hiç dokunmaz.
 CARGO_USER="${CARGO_USER:-cargo}"
 API="${RABBITMQ_API:-http://rabbitmq:15672/api}"
 VHOST="%2F"
@@ -100,15 +109,27 @@ esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 # Kimlik bilgisi komut satırında (ps) görünmesin diye curl'e stdin'den yapılandırma olarak verilir.
 # Hata mesajına yalnız yöntem, yol ve RabbitMQ'nun yanıtı yazılır (gövde, yani şifre, yazılmaz).
-call() { # $1 yöntem, $2 yol, $3 gövde (JSON, boş olabilir)
+request() { # $1 yöntem, $2 yol, $3 gövde (JSON, boş olabilir); HTTP kodunu $code'a yazar, hiçbir şey yazdırmaz
   printf '%s' "$3" > /tmp/body.json
   code=$(printf 'user = "%s:%s"\n' "$(esc "$RABBITMQ_ADMIN_USER")" "$(esc "$RABBITMQ_ADMIN_PASSWORD")" \
     | curl -sS -K - -o /tmp/resp -w '%{http_code}' -X "$1" -H 'content-type: application/json' \
         --data-binary @/tmp/body.json "$API$2") || code=000
   rm -f /tmp/body.json
+}
+call() { # request + başarısızsa hata satırı ve 1
+  request "$@"
   case "$code" in
     2??) return 0 ;;
     *) echo "rabbitmq-init-apps: $1 $2 -> HTTP $code $(cat /tmp/resp 2>/dev/null || true)" >&2; return 1 ;;
+  esac
+}
+# Nesne var mı (200: evet, 404: hayır, başka yanıt: betik durur). $1 yol
+exists() {
+  request GET "$1" ""
+  case "$code" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *) fail "GET $1 -> HTTP $code $(cat /tmp/resp 2>/dev/null || true)" ;;
   esac
 }
 
@@ -125,6 +146,8 @@ bind() { # $1 exchange, $2 kuyruk, $3 yönlendirme anahtarı (aynı bağ tekrar 
 
 # Olay kuyruğu grubu: ana kuyruk (reddedilen → "" üzerinden Q.dlq), DLQ ve üç bekleme kuyruğu
 # (süre dolunca "" üzerinden ana kuyruğa döner). Süreler PaymentEventTopology.RETRY_DELAYS ile aynı.
+# init-review-ai-user.sh'deki review_event_queues aynı kalıbın sınırlı (süre/adet/bayt) hâlidir; bekleme süreleri
+# değişirse ikisi birlikte. Buradaki kuyruklar sınırsızdır: ödeme ve kargo olayı atılmaz.
 event_queues() { # $1 ana kuyruk adı
   queue "$1" "{\"x-dead-letter-exchange\":\"\",\"x-dead-letter-routing-key\":\"$1.dlq\"}"
   queue "$1.dlq" '{}'
@@ -166,7 +189,7 @@ call PUT "/users/$IYZICO_USER" "{\"password\":\"$(esc "$IYZICO_PASSWORD")\",\"ta
 call PUT "/users/$PANEL_USER" "{\"password\":\"$(esc "$PANEL_PASSWORD")\",\"tags\":\"monitoring\"}"
 
 call PUT "/permissions/$VHOST/$BACKEND_USER" \
-  '{"configure":"^$","write":"^(amq\\.default|payments|cargo)$","read":"^backend\\.(payment|shipment)-events(\\.dlq|\\.retry\\.[1-3])?$"}'
+  '{"configure":"^$","write":"^(amq\\.default|payments|cargo|reviews)$","read":"^backend\\.(payment|shipment|review-ai)-events(\\.dlq|\\.retry\\.[1-3])?$"}'
 call PUT "/permissions/$VHOST/$IYZICO_USER" \
   '{"configure":"^$","write":"^payments$","read":"^iyzico\\.charge-requests$"}'
 call PUT "/permissions/$VHOST/$PANEL_USER" \
@@ -178,5 +201,17 @@ call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
   '{"exchange":"cargo","write":"^commands\\.shipment\\.create$","read":"^$"}'
 call PUT "/topic-permissions/$VHOST/$IYZICO_USER" \
   '{"exchange":"payments","write":"^payment\\.[a-z_]+$","read":"^$"}'
+
+# backend'in "reviews" konu izni: RabbitMQ konu iznini yalnız var olan exchange için kaydeder (yoksa 400
+# no_such_exchange). "reviews"u init-review-ai-user.sh kurar ve bu betikle sırasız çalışır; o betik de
+# "reviews"u kurduktan hemen sonra, backend kullanıcısı varsa aynı kaydı yazar. Bu betik kullanıcıları yukarıda
+# kurduğu, o betik exchange'i kaydı yazmadan önce kurduğu için, ikisi de başarıyla bittiğinde (sıra ne olursa
+# olsun) kayıt mutlaka vardır. Exchange yoksa burada atlanır: yorum kurulumu düşse de ödeme kurulumu sürer.
+if exists "/exchanges/$VHOST/reviews"; then
+  call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
+    '{"exchange":"reviews","write":"^commands\\.review-summary\\.generate$","read":"^$"}'
+else
+  echo "rabbitmq-init-apps: reviews exchange'i yok; backend'in reviews konu iznini init-review-ai-user.sh yazar"
+fi
 
 echo "rabbitmq-init-apps: uygulama kullanicilari ve izinleri hazir"

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Mağaza araması gerçek veritabanında: filtreler sorguda uygulanır, sonuç sayfalanır.
@@ -32,6 +33,7 @@ class ProductSearchTest {
     @Autowired private ProductRepository products;
     @Autowired private CategoryRepository categories;
     @Autowired private BrandRepository brands;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     /** Testin ürünleri benzersiz bir adla aranır; veritabanındaki diğer ürünler karışmaz. */
     private final String tag = "srch" + UUID.randomUUID().toString().substring(0, 8);
@@ -67,6 +69,25 @@ class ProductSearchTest {
         assertEquals(List.of("elma", "kiraz"), names(search(null, null, null, true, null, false)));
         assertEquals(List.of("elma", "kiraz"), names(search(null, null, null, false, List.of(brand.getId()), false)));
         assertEquals(List.of("elma"), names(search(List.of(fruit.getId()), null, new BigDecimal("15"), true, List.of(brand.getId()), false)));
+    }
+
+    @Test
+    void searchResultsCarryRatingAndUnreviewedProductsHaveNone() {
+        ProductPageResponse page = search(null, null, null, false, null, false);
+        Long elma = page.items().get(0).id();
+        jdbc.update("""
+                INSERT INTO product_review_stats (product_id, rating_count, rating_sum, count_4, count_5)
+                VALUES (?, 4, 19, 1, 3)""", elma);
+        try {
+            List<ProductResponse> items = search(null, null, null, false, null, false).items();
+            assertEquals(new BigDecimal("4.8"), items.get(0).averageRating());
+            assertEquals(4, items.get(0).ratingCount());
+            assertNull(items.get(1).averageRating());
+            assertEquals(0, items.get(1).ratingCount());
+            assertEquals(new BigDecimal("4.8"), service.getActive(elma, false).averageRating());
+        } finally {
+            jdbc.update("DELETE FROM product_review_stats WHERE product_id = ?", elma);
+        }
     }
 
     @Test

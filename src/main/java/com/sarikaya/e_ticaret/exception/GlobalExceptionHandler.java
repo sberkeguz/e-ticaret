@@ -1,7 +1,11 @@
 package com.sarikaya.e_ticaret.exception;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.ConversionNotSupportedException;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -12,6 +16,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -76,10 +81,32 @@ public class GlobalExceptionHandler {
                 "Zorunlu istek parametresi eksik: " + e.getParameterName() + ".");
     }
 
+    // Parametre türü uymuyor (ör. /api/products/abc, ?page=x, ?minPrice=x) -> 400. Herkese açık uçlarda
+    // anonim döngüyle log şişirilmesin diye ERROR yazılmaz; parametre değeri yanıta ve loga girmez.
+    // TypeMismatchException, MethodArgumentTypeMismatchException'ı da kapsar. Alt sınıf
+    // ConversionNotSupportedException (dönüştürücü yok: sunucu hatası) aşağıdaki ayrı işleyiciyle 500 kalır.
+    @ExceptionHandler(TypeMismatchException.class)
+    public ResponseEntity<ApiError> handleTypeMismatch(TypeMismatchException e) {
+        log.debug("Geçersiz istek parametresi: {}", e.getPropertyName());
+        return build(HttpStatus.BAD_REQUEST, "INVALID_PARAMETER", "Geçersiz istek parametresi.");
+    }
+
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ApiError> handleMissingHeader(MissingRequestHeaderException e) {
         return build(HttpStatus.BAD_REQUEST, "MISSING_HEADER",
                 "Zorunlu istek başlığı eksik: " + e.getHeaderName() + ".");
+    }
+
+    // 415: gövde desteklenmeyen biçimde (ör. text/plain) geldi. Accept başlığı kabul edilen biçimleri listeler.
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiError> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException e) {
+        HttpStatus status = HttpStatus.UNSUPPORTED_MEDIA_TYPE;
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (!e.getSupportedMediaTypes().isEmpty()) {
+            response.header(HttpHeaders.ACCEPT, MediaType.toString(e.getSupportedMediaTypes()));
+        }
+        return response.body(new ApiError(status.value(), "UNSUPPORTED_MEDIA_TYPE",
+                "İstek gövdesinin biçimi bu adres için desteklenmiyor.", Instant.now()));
     }
 
     // 405: HTTP kuralı gereği Allow başlığı, bu adresin kabul ettiği yöntemleri (ör. "GET") listeler.
@@ -99,6 +126,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException e) {
         return build(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Bu işlem için yetkiniz yok.");
+    }
+
+    // Dönüştürücü eksik (istemcinin değil sunucunun hatası): TypeMismatchException işleyicisine
+    // düşmesin diye ayrıca yakalanır ve bilinmeyen hata gibi 500 + ERROR log olur.
+    @ExceptionHandler(ConversionNotSupportedException.class)
+    public ResponseEntity<ApiError> handleConversionNotSupported(ConversionNotSupportedException e) {
+        return handleUnknown(e);
     }
 
     // Yukarıdakilerin hiçbirine uymayan her şey -> 500.

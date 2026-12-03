@@ -45,6 +45,14 @@ export interface ProductResponse {
     categoryIds: number[];
     categoryNames: string[];
     testProduct: boolean;
+    /**
+     * Yayındaki değerlendirmelerin ortalaması (tek ondalık); hiç değerlendirme yoksa null. Sunucu (P9)
+     * gönderir; ürün kartında "4,8 ★ (166)" olarak görünür (StoreProduct). Testlerdeki ve formlardaki eski nesneler
+     * derlensin diye isteğe bağlı; gelmezse kartta puan çıkmaz.
+     */
+    averageRating?: number | null;
+    /** Yayındaki değerlendirme sayısı (P9). */
+    ratingCount?: number;
 }
 
 export interface ProductPageResponse {

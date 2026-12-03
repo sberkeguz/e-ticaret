@@ -441,6 +441,12 @@ public sealed class QaConfigTests(ContainersFixture containers)
     {
         // Eskiden servis açılıyor, hata her turda fırlıyordu; artık açılış doğrulaması servisi durdurur.
         // Bekleyen gönderiye hiçbir iş dokunmaz.
+        // Aşağıdaki uygulama bilerek açılmaz; tablolar olsun diye migration'lar önce geçerli ayarlı bir
+        // örnekle uygulanır (TestApp'te arka plan işleri kapalı, gönderiye dokunmaz).
+        await using (var migrated = TestApp.For(containers))
+        {
+            _ = migrated.Services;
+        }
         var orderId = await InsertAsync(containers, "REQUESTED");
         await using var app = TestApp.For(containers, new Dictionary<string, string?>
         {
@@ -469,6 +475,7 @@ public sealed class QaRetentionTests(ContainersFixture containers)
     public async Task Teslim_edilmeyip_90_gündür_kapanmış_gönderinin_alıcı_verisi_süresiz_saklanmaz(string status)
     {
         await using var app = TestApp.For(containers);
+        _ = app.Services; // host açılır, migration'lar uygulanır (SQL'den önce tablolar olsun)
         var orderId = await InsertAsync(containers, status, trackingNumber: status == "FAILED" ? null : $"TKQ{NewOrderId()}");
         await Db.ExecuteAsync(containers,
             "UPDATE cargo.shipments SET created_at = now() - interval '120 days', updated_at = now() - interval '90 days', " +
@@ -487,6 +494,7 @@ public sealed class QaRetentionTests(ContainersFixture containers)
     public async Task Çok_eski_yayınlanmamış_outbox_satırı_temizlikte_silinmez()
     {
         await using var app = TestApp.For(containers, new Dictionary<string, string?> { ["RabbitMq:Url"] = null });
+        _ = app.Services; // host açılır, migration'lar uygulanır (SQL'den önce tablolar olsun)
         var id = await Db.InsertOutboxAsync(containers, "qa.never.published");
         await Db.ExecuteAsync(containers,
             "UPDATE cargo.outbox_messages SET created_at = now() - interval '400 days', attempts = 999 WHERE id = $1", id);

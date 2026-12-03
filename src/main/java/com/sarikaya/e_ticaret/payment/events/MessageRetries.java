@@ -1,5 +1,6 @@
 package com.sarikaya.e_ticaret.payment.events;
 
+import com.sarikaya.e_ticaret.messaging.ConfirmedPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -50,15 +51,12 @@ public class MessageRetries {
     }
 
     private void send(String queue, Message message) {
-        rabbit.invoke(operations -> {
-            operations.send("", queue, message);
-            operations.waitForConfirmsOrDie(CONFIRM_TIMEOUT_MS);
-            return null;
-        });
+        ConfirmedPublisher.send(rabbit, "", queue, message, CONFIRM_TIMEOUT_MS);
     }
 
     private static int retriesSoFar(MessageProperties properties) {
         Object value = properties.getHeaders().get(RETRY_COUNT);
-        return value instanceof Number number ? number.intValue() : 0;
+        // Negatif sayı (gönderen koymuş olabilir) hiç tekrar edilmemiş sayılır.
+        return value instanceof Number number ? Math.max(0, number.intValue()) : 0;
     }
 }

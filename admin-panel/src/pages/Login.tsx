@@ -1,7 +1,18 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { registerPath, safeNext } from "../loginRedirect";
 import { setAccessToken, tokenFrom } from "../session";
 import type { FormEvent } from "react";
+
+/**
+ * Girişten sonra gidilecek sayfa. Yönetici: dönüş adresi yoksa ya da yalnızca mağaza ana sayfasıysa
+ * ("/home"; menüdeki "Giriş yap" bunu ekler) yönetim paneli, başka geçerli adres varsa orası.
+ * Müşteri: dönüş adresi varsa orası, yoksa mağaza ana sayfası.
+ */
+function afterLogin(role: string, next: string | null): string {
+    if (role === "ADMIN") return next && next !== "/home" ? next : "/admin";
+    return next ?? "/home";
+}
 
 export default function Login() {
     const [username, setUsername] = useState("");
@@ -9,6 +20,9 @@ export default function Login() {
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const navigate = useNavigate();
+    // Girişli bir işlem için gelindiyse (?next=) girişten sonra oraya dönülür; site dışı adres yok sayılır.
+    const [searchParams] = useSearchParams();
+    const next = safeNext(searchParams.get("next"));
 
     const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -31,7 +45,7 @@ export default function Login() {
             setAccessToken(token);
             localStorage.setItem("role", data.role);
             localStorage.setItem("username", data.username);
-            void navigate(data.role === "ADMIN" ? "/admin" : "/home");
+            void navigate(afterLogin(data.role, next));
         } catch {
             setError("Sunucuya ulaşılamadı.");
         } finally {
@@ -42,9 +56,9 @@ export default function Login() {
     return (
         <main className="auth-page">
             <section className="auth-art">
-                <a className="brand-lockup" href="/login" style={{ padding: 0 }}>
+                <Link className="brand-lockup" to="/home" style={{ padding: 0 }}>
                     <span className="brand-mark">E</span><span className="brand-name">E-Ticaret</span>
-                </a>
+                </Link>
                 <div className="auth-art-content">
                     <div className="eyebrow" style={{ color: "#cfd3ff" }}>ALIŞVERİŞİN YENİ HALİ</div>
                     <h1>Her güzel keşif bir adımla başlar.</h1>
@@ -71,7 +85,7 @@ export default function Login() {
                             {loading ? "Giriş yapılıyor…" : "Giriş yap  →"}
                         </button>
                     </div>
-                    <p className="auth-switch">Henüz hesabınız yok mu? <Link to="/register">Hesap oluşturun</Link></p>
+                    <p className="auth-switch">Henüz hesabınız yok mu? <Link to={registerPath(next)}>Hesap oluşturun</Link></p>
                 </form>
             </section>
         </main>

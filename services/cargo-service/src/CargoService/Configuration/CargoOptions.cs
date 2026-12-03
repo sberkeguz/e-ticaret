@@ -35,7 +35,9 @@ public sealed class CargoOptions
 
     /// <summary>
     /// Ayarları yapılandırmadan okur; açılışta (ValidateOnStart) doğrular: bağlantı dizesi, kargo firması
-    /// sağlayıcısı, saklama süreleri (&gt; 0) ve Production ortamında sahte firma test uçlarının kapalı olması.
+    /// sağlayıcısı, saklama süreleri (&gt; 0), Production ortamında sahte firma test uçlarının kapalı olması ve
+    /// verilmişse sahte firmanın otomatik teslim süresinin 1 sn - 1 gün aralığında olması ve Development
+    /// dışındaki ortamlarda hiç verilmemesi.
     /// </summary>
     public static void Register(IServiceCollection services)
     {
@@ -67,6 +69,16 @@ public sealed class CargoOptions
                 (options, environment) => !(environment.IsProduction() && options.Carrier.Fake.TestEndpointsEnabled),
                 "Carrier:Fake:TestEndpointsEnabled Production ortamında açık olamaz (ortam değişkeni: " +
                 "Carrier__Fake__TestEndpointsEnabled). Sahte kargo firmasının test uçları yalnızca test ortamı içindir.")
+            .Validate(
+                options => options.Carrier.Fake.AutoDeliverAfterIsValid,
+                "Carrier:Fake:AutoDeliverAfter verilmişse 00:00:01 ile 1.00:00:00 arasında olmalıdır " +
+                "(ortam değişkeni: Carrier__Fake__AutoDeliverAfter). Biçim ss:dd:sn'dir: 20 saniye için 00:00:20 yazın " +
+                "(\"20\" tek başına 20 gün demektir).")
+            .Validate<IHostEnvironment>(
+                (options, environment) => environment.IsDevelopment() || options.Carrier.Fake.AutoDeliverAfter is null,
+                "Carrier:Fake:AutoDeliverAfter yalnızca Development ortamında verilebilir; Production dahil diğer ortamlarda servis açılmaz (ortam değişkeni: " +
+                "Carrier__Fake__AutoDeliverAfter). GEÇİCİ otomatik teslim gönderiyi kargoya vermeden teslim edildi " +
+                "sayar; yalnızca yerel geliştirme içindir.")
             .ValidateOnStart();
     }
 
@@ -128,6 +140,21 @@ public sealed class FakeCarrierSettings
     /// iken. Varsayılan kapalı. Production ortamında true verilirse servis açılış doğrulamasında durur.
     /// </summary>
     public bool TestEndpointsEnabled { get; set; }
+
+    /// <summary>
+    /// GEÇİCİ (gerçek kargo bağlanınca silinecek): verilirse sahte firmada açılan her yeni gönderi bu
+    /// süre sonra firmada DELIVERED olur (<see cref="Carriers.Fake.FakeAutoDelivery"/>). Verilmezse
+    /// ya da Provider Fake değilse iş hiç kaydedilmez. Verilmişse 1 sn ile 1 gün arasında (ikisi dahil)
+    /// olmalıdır ve yalnızca Development ortamında verilebilir; değilse servis açılış doğrulamasında durur.
+    /// </summary>
+    public TimeSpan? AutoDeliverAfter { get; set; }
+
+    public static readonly TimeSpan MinAutoDeliverAfter = TimeSpan.FromSeconds(1);
+
+    public static readonly TimeSpan MaxAutoDeliverAfter = TimeSpan.FromDays(1);
+
+    public bool AutoDeliverAfterIsValid =>
+        AutoDeliverAfter is null || (AutoDeliverAfter >= MinAutoDeliverAfter && AutoDeliverAfter <= MaxAutoDeliverAfter);
 }
 
 /// <summary>Sahte firmanın gönderi açarken taklit ettiği hata.</summary>

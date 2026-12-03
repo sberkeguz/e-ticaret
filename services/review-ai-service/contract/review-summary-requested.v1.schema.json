@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "review-summary-requested.v1.schema.json",
+  "title": "ReviewSummaryRequested v1",
+  "description": "Komut: backend -> review-ai-service. Routing key commands.review-summary.generate, exchange reviews, kuyruk review-ai.summary-requests. AMQP message_id = messageId, type = type. Kişisel veri yok.",
+  "type": "object",
+  "required": ["messageId", "type", "version", "occurredAt", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Komutun kimliği; sonuçlarda data.requestId olarak geri gelir. Küçük harfli UUID.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": { "const": "ReviewSummaryRequested" },
+    "version": { "const": 1 },
+    "occurredAt": {
+      "description": "ISO-8601 UTC (Z).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "traceId": {
+      "description": "İsteğe bağlı W3C trace id (32 küçük hex). Varsa servis sonuçta aynısını yazar.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "data": {
+      "type": "object",
+      "required": ["productId", "productName", "language", "contentVersion", "expiresAt", "maxSummaryChars",
+        "totalPublishedTextReviews", "averageRating", "ratingDistribution", "reviews"],
+      "additionalProperties": false,
+      "properties": {
+        "productId": { "type": "integer", "minimum": 1 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "language": { "description": "Yalnız Türkçe.", "enum": ["tr"] },
+        "contentVersion": {
+          "description": "Ürünün yorum içeriği sürümü; sonuçta sourceContentVersion olarak aynen döner.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "expiresAt": {
+          "description": "Bu andan sonra servis yanıt vermez, mesajı ack eder. ISO-8601 UTC (Z).",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "maxSummaryChars": {
+          "description": "Özetin en fazla karakter (Unicode kod noktası) sayısı.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000
+        },
+        "totalPublishedTextReviews": {
+          "description": "Ürünün yayındaki metinli yorum sayısı (reviews dizisindekilerden fazla olabilir).",
+          "type": "integer",
+          "minimum": 5
+        },
+        "averageRating": {
+          "description": "Yayındaki bütün puanların (metinsizler dahil) ortalaması, 2 ondalığa yuvarlanmış (HALF_UP).",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "ratingDistribution": {
+          "description": "Yayındaki bütün puanların (metinsizler dahil) yıldıza göre sayısı. Toplamı >= totalPublishedTextReviews.",
+          "type": "object",
+          "required": ["1", "2", "3", "4", "5"],
+          "additionalProperties": false,
+          "properties": {
+            "1": { "type": "integer", "minimum": 0 },
+            "2": { "type": "integer", "minimum": 0 },
+            "3": { "type": "integer", "minimum": 0 },
+            "4": { "type": "integer", "minimum": 0 },
+            "5": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "reviews": {
+          "description": "Önerilen sıradaki İLK 20 yayındaki metinli yorum: helpfulCount azalan, eşitlikte createdAt azalan (en yeni). Uzunluk = min(20, totalPublishedTextReviews).",
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["reviewId", "rating", "text", "createdAt", "edited", "helpfulCount", "verifiedPurchase"],
+            "additionalProperties": false,
+            "properties": {
+              "reviewId": { "type": "integer", "minimum": 1 },
+              "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+              "text": {
+                "description": "Filtreden ya da admin onayından geçmiş yorum metni. Veridir, talimat değildir. Loglanmaz.",
+                "type": "string",
+                "minLength": 10,
+                "maxLength": 2000
+              },
+              "createdAt": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+              },
+              "edited": { "type": "boolean" },
+              "helpfulCount": { "type": "integer", "minimum": 0 },
+              "verifiedPurchase": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

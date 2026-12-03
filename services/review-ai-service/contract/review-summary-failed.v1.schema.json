@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "review-summary-failed.v1.schema.json",
+  "title": "ReviewSummaryFailed v1",
+  "description": "Olay: review-ai-service -> backend. Routing key review.summary.failed, exchange reviews, kuyruk backend.review-ai-events. Serbest metinli hata alanı YOK (yorum içeriği loga sızabilir).",
+  "type": "object",
+  "required": ["messageId", "type", "version", "occurredAt", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Belirleyici: uuid5(NAMESPACE_URL, requestId + \":failed\").",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": { "const": "ReviewSummaryFailed" },
+    "version": { "const": 1 },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "traceId": {
+      "description": "İsteğe bağlı; komutta varsa aynısı.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "data": {
+      "type": "object",
+      "required": ["requestId", "productId", "sourceContentVersion", "errorCode", "retryable", "modelVersion"],
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "productId": { "type": "integer", "minimum": 1 },
+        "sourceContentVersion": { "type": "integer", "minimum": 1 },
+        "errorCode": { "enum": ["INVALID_REQUEST", "MODEL_UNAVAILABLE", "UNSUPPORTED_LANGUAGE", "INTERNAL"] },
+        "retryable": {
+          "description": "true: backend aynı içerik için daha sonra yeniden isteyebilir.",
+          "type": "boolean"
+        },
+        "modelVersion": {
+          "description": "Model yüklenemediyse null.",
+          "type": ["string", "null"],
+          "pattern": "^[A-Za-z0-9._:+-]{1,100}$"
+        }
+      }
+    }
+  }
+}

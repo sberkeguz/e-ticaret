@@ -1,0 +1,15 @@
+{
+  "messageId": "56fedcf6-8152-52e0-93bb-a20da2c55827",
+  "type": "ReviewSummaryFailed",
+  "version": 1,
+  "occurredAt": "2026-12-01T10:16:02.481Z",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "data": {
+    "requestId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+    "productId": 42,
+    "sourceContentVersion": 17,
+    "errorCode": "MODEL_UNAVAILABLE",
+    "retryable": true,
+    "modelVersion": null
+  }
+}

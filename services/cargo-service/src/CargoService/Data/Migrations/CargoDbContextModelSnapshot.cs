@@ -32,6 +32,10 @@ namespace CargoService.Data.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("idempotency_key");
 
+                    b.Property<DateTimeOffset?>("AutoDeliverAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("auto_deliver_at");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -54,6 +58,10 @@ namespace CargoService.Data.Migrations
 
                     b.HasKey("IdempotencyKey")
                         .HasName("pk_fake_carrier_shipments");
+
+                    b.HasIndex("AutoDeliverAt")
+                        .HasDatabaseName("ix_fake_carrier_shipments_auto_deliver_at")
+                        .HasFilter("auto_deliver_at IS NOT NULL AND status IN ('CREATED', 'IN_TRANSIT')");
 
                     b.HasIndex("TrackingNumber")
                         .IsUnique()

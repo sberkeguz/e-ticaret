@@ -8,6 +8,8 @@ import com.sarikaya.e_ticaret.product.dto.ProductRequest;
 import com.sarikaya.e_ticaret.product.dto.ProductResponse;
 import com.sarikaya.e_ticaret.product.entity.Product;
 import com.sarikaya.e_ticaret.product.repository.ProductRepository;
+import com.sarikaya.e_ticaret.review.entity.ProductReviewStats;
+import com.sarikaya.e_ticaret.review.repository.ProductReviewStatsRepository;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -30,7 +32,42 @@ class ProductServiceTestProductTest {
     private final CategoryRepository categoryRepository = mock(CategoryRepository.class);
     private final BrandRepository brandRepository = mock(BrandRepository.class);
     private final CartItemRepository cartItemRepository = mock(CartItemRepository.class);
-    private final ProductService service = new ProductService(productRepository, categoryRepository, brandRepository, cartItemRepository);
+    private final ProductReviewStatsRepository reviewStats = mock(ProductReviewStatsRepository.class);
+    private final ProductService service = new ProductService(productRepository, categoryRepository, brandRepository,
+            cartItemRepository, reviewStats);
+
+    @Test
+    void listCarriesRatingsReadInOneBatchAndNullForUnreviewedProducts() {
+        when(productRepository.findAllByActiveTrueAndTestProductFalse()).thenReturn(List.of(product(1L, false), product(2L, false)));
+        ProductReviewStats stats = mock(ProductReviewStats.class);
+        when(stats.getProductId()).thenReturn(1L);
+        when(stats.getRatingCount()).thenReturn(3);
+        when(stats.getRatingSum()).thenReturn(13L);
+        when(reviewStats.findAllByProductIdIn(any())).thenReturn(List.of(stats));
+
+        List<ProductResponse> result = service.listActive(false);
+
+        assertEquals(new BigDecimal("4.3"), result.get(0).averageRating());
+        assertEquals(3, result.get(0).ratingCount());
+        assertEquals(null, result.get(1).averageRating());
+        assertEquals(0, result.get(1).ratingCount());
+        verify(reviewStats).findAllByProductIdIn(any());
+    }
+
+    @Test
+    void detailCarriesRatingAndZeroRatingStatsMeansNoAverage() {
+        when(productRepository.findByIdAndActiveTrue(1L)).thenReturn(Optional.of(product(1L, false)));
+        ProductReviewStats stats = mock(ProductReviewStats.class);
+        when(stats.getProductId()).thenReturn(1L);
+        when(stats.getRatingCount()).thenReturn(0);
+        when(stats.getRatingSum()).thenReturn(0L);
+        when(reviewStats.findAllByProductIdIn(any())).thenReturn(List.of(stats));
+
+        ProductResponse result = service.getActive(1L, false);
+
+        assertEquals(null, result.averageRating());
+        assertEquals(0, result.ratingCount());
+    }
 
     @Test
     void customersGetListWithoutTestProducts() {

@@ -20,6 +20,7 @@ const AdminCategory = lazy(() => import("./pages/AdminCategory"));
 const AdminProducts = lazy(() => import("./pages/AdminProducts"));
 const AdminProductForm = lazy(() => import("./pages/AdminProductForm"));
 const AdminLayout = lazy(() => import("./components/AdminLayout"));
+const AdminReviews = lazy(() => import("./pages/AdminReviews"));
 
 export default function App() {
     return (
@@ -101,23 +102,11 @@ export default function App() {
                 }
             />
 
-            <Route
-                path="/home"
-                element={
-                    <ProtectedRoute>
-                        <UserHome />
-                    </ProtectedRoute>
-                }
-            />
+            <Route path="/admin/reviews" element={<ProtectedRoute allowedRole="ADMIN"><AdminLayout><AdminReviews /></AdminLayout></ProtectedRoute>} />
 
-            <Route
-                path="/product/:id"
-                element={
-                    <ProtectedRoute>
-                        <ProductDetail />
-                    </ProtectedRoute>
-                }
-            />
+            {/* Mağaza vitrini ve ürün detayı misafire de açık; girişli işlemler giriş sayfasına yönlendirir. */}
+            <Route path="/home" element={<UserHome />} />
+            <Route path="/product/:id" element={<ProductDetail />} />
 
             <Route
                 path="/cart"
@@ -149,7 +138,8 @@ export default function App() {
             <Route path="/orders" element={<ProtectedRoute><MyOrders /></ProtectedRoute>} />
             <Route path="/favorites" element={<ProtectedRoute><Favorites /></ProtectedRoute>} />
 
-            <Route path="*" element={<Navigate to="/login" replace />} />
+            {/* Kök adres ve bilinmeyen adresler herkes için mağazaya gider (yönetici girişte /admin'e gider). */}
+            <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
         </Suspense>
     );

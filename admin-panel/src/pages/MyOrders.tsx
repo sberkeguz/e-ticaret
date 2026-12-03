@@ -5,6 +5,7 @@ import { apiFetch } from "../api";
 import StoreHeader from "../components/StoreHeader";
 import CustomerShipmentInfo from "../components/CustomerShipmentInfo";
 import { clearRemoved } from "../cart";
+import { OrderReviewLink } from "../components/reviews";
 
 import { CANCELLED, ORDER_STEPS, OFF_TRACK, PAYMENT_PENDING, orderStatusLabel, paymentStatusLabel } from "../orderStatus";
 import { PAYMENT_REASON_KEY } from "./Checkout";
@@ -216,6 +217,7 @@ export default function MyOrders() {
                                         <div key={item.productId} className="order-line">
                                             <Link to={`/product/${item.productId}`}>{item.productName}</Link>
                                             <span>{item.quantity} × {money(item.price)}</span>
+                                            {order.status === "DELIVERED" && <OrderReviewLink productId={item.productId} />}
                                         </div>
                                     ))}
                                 </div>

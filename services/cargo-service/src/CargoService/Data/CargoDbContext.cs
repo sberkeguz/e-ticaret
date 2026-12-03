@@ -113,6 +113,8 @@ public sealed class CargoDbContext(DbContextOptions<CargoDbContext> options) : D
             fake.Property(f => f.TrackingNumber).HasMaxLength(100);
             fake.HasIndex(f => f.TrackingNumber).IsUnique();
             fake.Property(f => f.Status).HasMaxLength(30);
+            // GEÇİCİ otomatik teslim işinin taradığı satırlar: süresi dolu ve henüz teslim/teslim edilemedi olmamış olanlar.
+            fake.HasIndex(f => f.AutoDeliverAt).HasFilter("auto_deliver_at IS NOT NULL AND status IN ('CREATED', 'IN_TRANSIT')");
         });
 
         // Sahte firmanın takip numarası sırası ("TK" + 10 hane); eşzamanlı isteklerde de tekildir.

@@ -15,4 +15,10 @@ public sealed class FakeCarrierShipment
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>
+    /// GEÇİCİ: bu andan sonra gönderi firmada otomatik DELIVERED olur (bkz. Carrier:Fake:AutoDeliverAfter).
+    /// Ayar kapalıyken açılan gönderilerde NULL'dır ve onlar otomatik teslim edilmez.
+    /// </summary>
+    public DateTimeOffset? AutoDeliverAt { get; set; }
 }

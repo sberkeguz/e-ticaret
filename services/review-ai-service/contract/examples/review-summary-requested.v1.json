@@ -1,0 +1,206 @@
+{
+  "messageId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+  "type": "ReviewSummaryRequested",
+  "version": 1,
+  "occurredAt": "2026-12-01T10:15:30.123Z",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "data": {
+    "productId": 42,
+    "productName": "Organik Elma 1 kg",
+    "language": "tr",
+    "contentVersion": 17,
+    "expiresAt": "2026-12-02T10:15:30.123Z",
+    "maxSummaryChars": 1200,
+    "totalPublishedTextReviews": 52,
+    "averageRating": 4.52,
+    "ratingDistribution": {
+      "1": 1,
+      "2": 1,
+      "3": 4,
+      "4": 14,
+      "5": 40
+    },
+    "reviews": [
+      {
+        "reviewId": 9001,
+        "rating": 5,
+        "text": "Çok taze geldi, paketleme özenliydi.",
+        "createdAt": "2026-11-20T08:01:12Z",
+        "edited": false,
+        "helpfulCount": 12,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9002,
+        "rating": 4,
+        "text": "Tadı güzel, sulu ve gevrek. Fiyatı biraz yüksek ama değer.",
+        "createdAt": "2026-11-24T19:12:40Z",
+        "edited": false,
+        "helpfulCount": 9,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9003,
+        "rating": 5,
+        "text": "Üçüncü kez aldım, her seferinde aynı kalite. Çocuklar çok seviyor.",
+        "createdAt": "2026-11-18T07:55:03Z",
+        "edited": true,
+        "helpfulCount": 9,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9004,
+        "rating": 3,
+        "text": "Lezzeti iyi ama birkaç tanesi ezikti.",
+        "createdAt": "2026-11-22T17:44:05Z",
+        "edited": true,
+        "helpfulCount": 7,
+        "verifiedPurchase": false
+      },
+      {
+        "reviewId": 9005,
+        "rating": 5,
+        "text": "Kokusu bile farklı, market elmasına hiç benzemiyor.",
+        "createdAt": "2026-11-26T11:20:00Z",
+        "edited": false,
+        "helpfulCount": 6,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9006,
+        "rating": 4,
+        "text": "Boyutları birbirinden farklıydı ama hepsi tatlıydı.",
+        "createdAt": "2026-11-25T09:03:51Z",
+        "edited": false,
+        "helpfulCount": 5,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9007,
+        "rating": 5,
+        "text": "Organik olduğu belli, kabuğu ince ve parlak değil, doğal görünüyor.",
+        "createdAt": "2026-11-15T14:30:22Z",
+        "edited": false,
+        "helpfulCount": 5,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9008,
+        "rating": 2,
+        "text": "Kargo gecikti, iki tanesi yumuşamıştı. Diğerleri idare eder.",
+        "createdAt": "2026-11-27T21:48:10Z",
+        "edited": false,
+        "helpfulCount": 4,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9009,
+        "rating": 5,
+        "text": "Sabah kahvaltısında tüketiyoruz, çok memnunuz.",
+        "createdAt": "2026-11-28T06:15:33Z",
+        "edited": false,
+        "helpfulCount": 3,
+        "verifiedPurchase": false
+      },
+      {
+        "reviewId": 9010,
+        "rating": 4,
+        "text": "Ekşi tatlı dengesi iyi, kek yapımında da kullandım.",
+        "createdAt": "2026-11-21T16:05:47Z",
+        "edited": false,
+        "helpfulCount": 3,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9011,
+        "rating": 5,
+        "text": "Hızlı geldi, kutunun içinde kâğıtla tek tek ayrılmıştı.",
+        "createdAt": "2026-11-29T13:40:00Z",
+        "edited": false,
+        "helpfulCount": 2,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9012,
+        "rating": 3,
+        "text": "Fena değil ama beklediğim kadar aromalı çıkmadı.",
+        "createdAt": "2026-11-23T10:10:10Z",
+        "edited": false,
+        "helpfulCount": 2,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9013,
+        "rating": 4,
+        "text": "Güzel ürün, bir dahaki sefere daha büyük paket alacağım.",
+        "createdAt": "2026-11-19T18:25:59Z",
+        "edited": true,
+        "helpfulCount": 2,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9014,
+        "rating": 5,
+        "text": "Taze ve lezzetli, tavsiye ederim.",
+        "createdAt": "2026-11-30T08:00:05Z",
+        "edited": false,
+        "helpfulCount": 1,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9015,
+        "rating": 1,
+        "text": "Gelen ürünlerin yarısı çürüktü, çok üzüldüm.",
+        "createdAt": "2026-11-27T12:12:12Z",
+        "edited": false,
+        "helpfulCount": 1,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9016,
+        "rating": 4,
+        "text": "Genel olarak memnunum, paketleme daha sağlam olabilir.",
+        "createdAt": "2026-11-17T15:45:00Z",
+        "edited": false,
+        "helpfulCount": 1,
+        "verifiedPurchase": false
+      },
+      {
+        "reviewId": 9017,
+        "rating": 5,
+        "text": "Elmalar çok güzeldi, teşekkürler.",
+        "createdAt": "2026-11-30T20:31:44Z",
+        "edited": false,
+        "helpfulCount": 0,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9018,
+        "rating": 4,
+        "text": "Ortalama bir ürün, tadı hoş, fiyatı makul.",
+        "createdAt": "2026-11-29T09:09:09Z",
+        "edited": false,
+        "helpfulCount": 0,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9019,
+        "rating": 5,
+        "text": "Kalitesi gerçekten iyi, tekrar alırım.",
+        "createdAt": "2026-11-28T22:00:00Z",
+        "edited": false,
+        "helpfulCount": 0,
+        "verifiedPurchase": true
+      },
+      {
+        "reviewId": 9020,
+        "rating": 3,
+        "text": "Bazıları çok küçüktü, tat olarak sorun yok.",
+        "createdAt": "2026-11-16T11:11:11Z",
+        "edited": false,
+        "helpfulCount": 0,
+        "verifiedPurchase": true
+      }
+    ]
+  }
+}

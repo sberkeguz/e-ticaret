@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -92,8 +93,13 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // API dokümanı (Swagger UI). Yalnızca doküman; uçların kendisi yine yetki ister.
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                        // Login, register ve hata sayfası herkese açık
+                        // Login, register, mağazanın kategori/marka listesi (/api/user/**, yalnız GET ucu var) ve hata sayfası herkese açık
                         .requestMatchers("/api/auth/**", "/api/user/**", "/api/payments/callback", "/api/payments/form-callback", "/error").permitAll()
+                        // Misafir mağaza: ürün listesi, arama ve ürün detayı yalnızca OKUMA (GET) için herkese açık.
+                        // Test ürünlerini yine yalnız ADMIN görür (UserProductController.isAdmin, girişsizde false).
+                        .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/search", "/api/products/{id}").permitAll()
+                        // Ürün yorumlarının özeti ve listesi misafire açık (yalnızca okuma; yazma uçları girişli)
+                        .requestMatchers(HttpMethod.GET, "/api/products/*/reviews", "/api/products/*/reviews/summary").permitAll()
                         // Admin endpoint'leri sadece ADMIN rolüne açık
                         // (User.getAuthorities içinde "ROLE_" + role.name() olmalı)
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

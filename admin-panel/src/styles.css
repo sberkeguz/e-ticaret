@@ -380,9 +380,15 @@ h1, h2, h3, p { margin-top: 0; }
 .qty-stepper span { font-weight: 700; min-width: 20px; text-align: center; }
 .store-product-actions .qty-stepper { flex: 1; }
 
-.store-product-actions { flex-direction: column; padding: 0 16px 14px; }
-.store-product-actions .store-product-bottom { margin-top: 0; padding-top: 12px; border-top: 0; }
+/* Eylem alanı kartın altına değil görselin (170 px) alt kısmına açılır: ad, fiyat ve stok satırı görünür ve
+   tıklanabilir kalır (eskiden kartın altından yükselip ürün adının üstüne biniyordu). */
+.store-product-actions { flex-direction: column; top: 170px; bottom: auto; padding: 12px 16px; border-top: 0; border-radius: 0; background: rgba(255, 255, 255, .94); transform: translateY(calc(-100% + 8px)); }
+.store-product:hover .store-product-actions { transform: translateY(-100%); }
+/* Klavye odağı karttayken de açılır. :focus-within değil: fareyle tıklanan düğme odakta kalınca panel açık takılırdı.
+   Ayrı kural: :has desteklemeyen tarayıcıda yukarıdaki :hover kuralı bozulmaz. */
+.store-product:has(:focus-visible) .store-product-actions { opacity: 1; transform: translateY(-100%); pointer-events: auto; }
 .store-product-actions .button, .store-product-actions .qty-stepper { width: 100%; flex: none; }
+.store-product-rating { margin-top: 3px; color: #4a5570; font-size: 12px; font-weight: 700; }
 
 .link-button { align-self: flex-start; margin: 20px 0 4px; padding: 0; border: 0; background: none; color: #4f5bd5; font: 700 14px Manrope, sans-serif; cursor: pointer; text-decoration: underline; }
 

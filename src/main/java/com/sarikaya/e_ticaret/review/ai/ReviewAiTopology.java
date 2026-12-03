@@ -1,0 +1,32 @@
+package com.sarikaya.e_ticaret.review.ai;
+
+import com.sarikaya.e_ticaret.payment.events.RetryRoute;
+
+/**
+ * Yorum yapay zekâsı mesajlaşmasının (sözleşme v1, services/review-ai-service/README.md) adları.
+ *
+ * Topoloji sahibi docker/rabbitmq/init-review-ai-user.sh'dir; backend hiçbir şey tanımlamaz. Bu adlar bilerek
+ * {@link com.sarikaya.e_ticaret.messaging.BrokerTopology}'de YOKTUR: yorum yapay zekâsı kritik değildir. Nesneler
+ * eksikse yalnızca özet üretilmez; ödeme "kapalı" görünmez, açılış durmaz, ödeme ve kargo dinleyicileri çalışır
+ * (dinleyici kuyruk yokken missing-queues-fatal=false ile bekler, yayın hatası istek işaretini değiştirmez).
+ */
+public final class ReviewAiTopology {
+    public static final String EXCHANGE = "reviews";
+
+    /** Komut (backend → review-ai-service). */
+    public static final String SUMMARY_REQUEST_ROUTING_KEY = "commands.review-summary.generate";
+
+    /** Olaylar (review-ai-service → backend): "review.summary.#" → backend'in kendi kuyruğu. */
+    public static final String EVENTS_QUEUE = "backend.review-ai-events";
+    public static final RetryRoute EVENTS_ROUTE = new RetryRoute(EVENTS_QUEUE);
+    public static final String EVENT_ROUTING_KEY_PREFIX = "review.summary.";
+    public static final String GENERATED_ROUTING_KEY = "review.summary.generated";
+    public static final String FAILED_ROUTING_KEY = "review.summary.failed";
+
+    public static final String REQUESTED_TYPE = "ReviewSummaryRequested";
+    public static final String GENERATED_TYPE = "ReviewSummaryGenerated";
+    public static final String FAILED_TYPE = "ReviewSummaryFailed";
+
+    private ReviewAiTopology() {
+    }
+}
