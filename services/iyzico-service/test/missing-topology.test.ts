@@ -90,6 +90,8 @@ describe("topoloji yoksa (betik çalışmamış)", () => {
     const outboxFor = async (attemptId: string) =>
       (await db.outboxMessage.findMany()).filter((row) => (row.payload as unknown as PaymentEvent).data?.attemptId === attemptId);
 
+    // Başka test dosyasından kalan satır gibi: daha eski olduğu için önce o gönderilir.
+    await payments.start(newKey(), TRACE, paymentRequest(newOrderId(), 17));
     const paid = (await payments.start(newKey(), TRACE, paymentRequest(newOrderId(), 18))).view;
     expect(await relay.publishPending()).toBe(0);
     const [waiting] = await outboxFor(paid.attemptId);
@@ -113,8 +115,11 @@ describe("topoloji yoksa (betik çalışmamış)", () => {
       expect(await relay.publishPending()).toBeGreaterThanOrEqual(1);
       const [sent] = await outboxFor(paid.attemptId);
       expect(sent.publishedAt).not.toBeNull();
-      const message = await channel.get(queue, { noAck: true });
-      expect(message && message.properties.messageId).toBe(sent.id);
+      const ids: unknown[] = []; // eski satırların olayları da aynı kuyruğa düşer
+      for (let message = await channel.get(queue, { noAck: true }); message; message = await channel.get(queue, { noAck: true })) {
+        ids.push(message.properties.messageId);
+      }
+      expect(ids.filter((id) => id === sent.id)).toHaveLength(1);
       await channel.close();
     } finally {
       await admin.close();

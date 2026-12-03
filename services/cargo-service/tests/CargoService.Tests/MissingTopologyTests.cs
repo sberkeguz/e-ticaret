@@ -21,6 +21,17 @@ public sealed class MissingTopologyTests(ContainersFixture containers)
         await using var app = TestApp.For(containers);
         _ = app.Services; // uygulamayı açar (migration)
         await using var rabbit = await RabbitTestClient.ConnectAsync(containers);
+        // Başka testlerden bir partiden (20) fazla satır kalmış olabilir; o zaman bu testin satırı ilk partiye girmez.
+        for (var i = 0; i < 25; i++)
+        {
+            await Db.InsertOutboxAsync(containers, "shipment.test.artik");
+        }
+        await using (var drain = TestApp.For(containers)) // ayrı örnek: bu testin relay'i kanalını topoloji eksikken açmalı
+        {
+            await Relay(drain).RunOnceAsync(Ct);
+        }
+        Assert.Equal(0L, await Db.ScalarAsync<long>(containers,
+            "SELECT count(*) FROM cargo.outbox_messages WHERE published_at IS NULL"));
         var routingKey = $"shipment.test.eksik.{Guid.NewGuid():N}";
         var queue = await rabbit.BindTemporaryQueueAsync(routingKey);
         var id = await Db.InsertOutboxAsync(containers, routingKey);
