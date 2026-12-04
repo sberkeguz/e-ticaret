@@ -32,8 +32,14 @@ public class OrderDetailService {
 
     @Transactional(readOnly = true)
     public OrderDetailResponse findMine(String username, Long orderId) {
+        return find(OrderAccess.user(username), orderId);
+    }
+
+    /** Erişimi olan (hesap sahibi ya da takip anahtarlı misafir) için sipariş ayrıntısı; yoksa 404. */
+    @Transactional(readOnly = true)
+    public OrderDetailResponse find(OrderAccess access, Long orderId) {
         Order order = orders.findById(orderId)
-                .filter(found -> found.getUser() != null && username.equals(found.getUser().getUsername()))
+                .filter(access::allows)
                 .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
 
         PaymentStatus paymentStatus = payments.findByOrder_Id(orderId).map(Payment::getStatus).orElse(null);

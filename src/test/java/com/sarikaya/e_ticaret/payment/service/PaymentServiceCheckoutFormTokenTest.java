@@ -41,7 +41,7 @@ class PaymentServiceCheckoutFormTokenTest {
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final PaymentService service = new PaymentService(mock(OrderRepository.class), payments,
             mock(ProductRepository.class), mock(UserRepository.class), mock(CartItemRepository.class),
-            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(tm));
+            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(tm), null);
 
     @ParameterizedTest(name = "geçersiz token: {0}")
     @ValueSource(strings = {"tok en", "tok<script>", "tok%00", "tok\"x", "tok/../x", "tok\nx"})

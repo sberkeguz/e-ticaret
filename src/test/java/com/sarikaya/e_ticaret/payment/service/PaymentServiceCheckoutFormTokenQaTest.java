@@ -39,7 +39,7 @@ class PaymentServiceCheckoutFormTokenQaTest {
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final PaymentService service = new PaymentService(mock(OrderRepository.class), payments,
             mock(ProductRepository.class), mock(UserRepository.class), mock(CartItemRepository.class),
-            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(tm));
+            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(tm), null);
 
     /** KIRMIZI: 101 karakter iyzico-service'in sınırını aşar; veritabanına/iyzico-service'e gitmeden reddedilmeli. */
     @Test

@@ -8,11 +8,13 @@ import com.sarikaya.e_ticaret.order.entity.Order;
 import com.sarikaya.e_ticaret.order.entity.OrderItem;
 import com.sarikaya.e_ticaret.order.entity.OrderStatus;
 import com.sarikaya.e_ticaret.order.repository.OrderRepository;
+import com.sarikaya.e_ticaret.order.service.OrderAccess;
 import com.sarikaya.e_ticaret.payment.client.IyzicoServiceClient;
 import com.sarikaya.e_ticaret.payment.client.IyzicoServiceClient.AttemptResult;
 import com.sarikaya.e_ticaret.payment.client.IyzicoServiceClient.StartPayment;
 import com.sarikaya.e_ticaret.payment.dto.CheckoutRequest;
 import com.sarikaya.e_ticaret.payment.dto.CheckoutResponse;
+import com.sarikaya.e_ticaret.payment.dto.GuestCheckoutResponse;
 import com.sarikaya.e_ticaret.payment.dto.PayOrderRequest;
 import com.sarikaya.e_ticaret.payment.dto.PaymentStatusResponse;
 import com.sarikaya.e_ticaret.payment.entity.Payment;
@@ -81,6 +83,7 @@ public class PaymentService {
     private final CartItemRepository cartItems;
     private final IyzicoServiceClient iyzicoService;
     private final OutboxRelay outbox;
+    private final GuestCheckoutGuard guestGuard;
 
     /** Eski yerel (simüle) 2D ödemelerin numara öneki: iadesi iyzico'ya gönderilmez. */
     static final String LOCAL_PAYMENT_PREFIX = "LOCAL-";
@@ -102,8 +105,10 @@ public class PaymentService {
             CartItemRepository cartItems,
             IyzicoServiceClient iyzicoService,
             OutboxRelay outbox,
-            TransactionTemplate transactions) {
+            TransactionTemplate transactions,
+            GuestCheckoutGuard guestGuard) {
         this.outbox = outbox;
+        this.guestGuard = guestGuard;
         this.transactions = transactions;
         this.orders = orders;
         this.payments = payments;
@@ -124,10 +129,7 @@ public class PaymentService {
             throw new BadRequestException("Bu hesap için devam eden bir ödeme var. Siparişlerim sayfasından ödemesini yapın veya iptal edin.");
         }
 
-        Map<Long, Integer> quantitiesByProduct = new TreeMap<>();
-        for (var item : request.items()) {
-            quantitiesByProduct.merge(item.productId(), item.quantity(), Math::addExact);
-        }
+        Map<Long, Integer> quantitiesByProduct = quantitiesOf(request);
         Map<Long, Integer> cartQuantities = new TreeMap<>();
         for (var item : cartItems.findByUser_IdOrderByIdAsc(user.getId())) {
             cartQuantities.put(item.getProduct().getId(), item.getQuantity());
@@ -136,8 +138,80 @@ public class PaymentService {
             throw new BadRequestException("Sepetiniz değişti veya bu sipariş zaten tamamlandı. Lütfen sepeti yenileyin.");
         }
 
-        Order order = new Order();
+        Order order = newOrder(request);
         order.setUser(user);
+        Payment payment = reserveAndSave(order, quantitiesByProduct, user.getId());
+
+        // Ödeme reddedilirse hata fırlatılır ve sipariş, stok ayırma dahil geri alınır.
+        return charge(payment, order, user, request.email(), request.identityNumber(),
+                request.card(), request.forceThreeDS(), ip, idempotencyKey);
+    }
+
+    /**
+     * Misafir (hesapsız) siparişi: sepet tarayıcıda durduğu için sunucu sepetiyle karşılaştırılmaz; ürünler,
+     * stok ve fiyat yine burada kilitli okunur. Sipariş gizli bir takip anahtarıyla açılır; anahtar yalnız bu
+     * cevapta bir kez döner, veritabanında özeti durur. Kötüye kullanım sınırı: {@link GuestCheckoutGuard}.
+     */
+    /*
+     * Tekrar deneme: ilk isteğin cevabı misafire ulaşmadıysa (bağlantı koptu) ön yüz aynı Idempotency-Key ile
+     * tekrar gönderir. O anahtar ve e-postayla açılmış sipariş varsa yeni sipariş açılmaz ve kart yeniden
+     * çekilmez; aynı sipariş yeni bir takip anahtarıyla döner (eski anahtar geçersiz olur, özet değişir).
+     * Saatlik deneme sınırı (GuestCheckoutGuard.recordAttempt) bu işlemden önce, controller'da yazılır.
+     */
+    @Transactional
+    public GuestCheckoutResponse initializeGuest(CheckoutRequest request, String ip, String idempotencyKey) {
+        requireValidKey(idempotencyKey);
+        String email = GuestCheckoutGuard.normalizeEmail(request.email());
+        String requestKeyHash = OrderAccess.GuestToken.hash(idempotencyKey);
+        guestGuard.lock(ip, request.email());
+
+        Optional<Order> earlier = orders.findByGuestRequestKeyHash(requestKeyHash);
+        if (earlier.isPresent()) {
+            if (!email.equals(earlier.get().getGuestEmail())) {
+                // Anahtar başka bilgilerle kullanılmış: siparişi açığa vermeden reddet.
+                throw new BadRequestException("Bu ödeme isteği farklı bilgilerle tekrar gönderildi. Sayfayı yenileyip tekrar deneyin.");
+            }
+            return resumeGuestCheckout(earlier.get());
+        }
+        guestGuard.requireNoPending(ip, request.email());
+
+        String token = OrderAccess.GuestToken.generate();
+        Order order = newOrder(request);
+        order.setGuestRequestKeyHash(requestKeyHash);
+        order.setGuestEmail(email);
+        order.setGuestIp(GuestCheckoutGuard.normalizeIp(ip));
+        order.setGuestTokenHash(OrderAccess.GuestToken.hash(token));
+        Payment payment = reserveAndSave(order, quantitiesOf(request), null);
+
+        CheckoutResponse result = charge(payment, order, null, request.email(), request.identityNumber(),
+                request.card(), request.forceThreeDS(), ip, idempotencyKey);
+        return new GuestCheckoutResponse(result, order.getId(), token);
+    }
+
+    /** Aynı anahtarla tekrar gelen misafir isteği: siparişin anahtarı yenilenir, o anki ödeme durumu döner. */
+    private GuestCheckoutResponse resumeGuestCheckout(Order order) {
+        Payment payment = payments.findByOrderIdForUpdate(order.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
+        String token = OrderAccess.GuestToken.generate();
+        order.setGuestTokenHash(OrderAccess.GuestToken.hash(token));
+        orders.save(order);
+        CheckoutResponse result = PENDING.equals(payment.getStatus())
+                ? CheckoutResponse.processing(order.getId())
+                : CheckoutResponse.of(resultName(payment));
+        log.info("Misafir siparişi {} aynı istek anahtarıyla tekrar istendi; yeni sipariş açılmadı", order.getId());
+        return new GuestCheckoutResponse(result, order.getId(), token);
+    }
+
+    private static Map<Long, Integer> quantitiesOf(CheckoutRequest request) {
+        Map<Long, Integer> quantitiesByProduct = new TreeMap<>();
+        for (var item : request.items()) {
+            quantitiesByProduct.merge(item.productId(), item.quantity(), Math::addExact);
+        }
+        return quantitiesByProduct;
+    }
+
+    private static Order newOrder(CheckoutRequest request) {
+        Order order = new Order();
         order.setFirstName(request.firstName().trim());
         order.setLastName(request.lastName().trim());
         order.setPhone(request.phone().trim());
@@ -146,12 +220,23 @@ public class PaymentService {
         order.setNeighborhood(request.neighborhood().trim());
         order.setAddress(request.address().trim());
         order.setStatus(OrderStatus.PAYMENT_PENDING);
+        return order;
+    }
 
+    /**
+     * Ürünleri kilitli okur, stoğu ayırır, siparişi ve bekleyen ödeme satırını kaydeder.
+     * keepCartUserId: sepeti stoğa uydurulmayacak alıcı (misafirde null). Test ürünü yalnız admin
+     * hesabıyla alınabilir (hesaplıda sepet zaten bunu süzer; misafirde burada reddedilir).
+     */
+    private Payment reserveAndSave(Order order, Map<Long, Integer> quantitiesByProduct, Long keepCartUserId) {
         BigDecimal total = BigDecimal.ZERO;
         for (Map.Entry<Long, Integer> entry : quantitiesByProduct.entrySet()) {
             Product product = products.findByIdForUpdate(entry.getKey())
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Ürün bulunamadı: " + entry.getKey()));
+            if (order.getUser() == null && product.isTestProduct()) {
+                throw new ResourceNotFoundException("Ürün bulunamadı: " + entry.getKey());
+            }
             int quantity = entry.getValue();
             int stock = product.getStock() == null ? 0 : product.getStock();
             if (!product.isActive()) {
@@ -165,7 +250,7 @@ public class PaymentService {
             product.setStock(stock - quantity);
             // Ürün başka sepetlerde kalan stoktan fazla duruyorsa oradan çıkar/azalt.
             // Ödeme reddedilirse bu da işlemle birlikte geri alınır.
-            cartItems.fitToStock(product.getId(), product.getStock(), user.getId());
+            cartItems.fitToStock(product.getId(), product.getStock(), keepCartUserId);
             total = total.add(product.getPrice().multiply(BigDecimal.valueOf(quantity)));
 
             OrderItem orderItem = new OrderItem();
@@ -187,18 +272,32 @@ public class PaymentService {
         payment.setOrder(order);
         payment.setStatus(PENDING);
         payments.saveAndFlush(payment);
-
-        // Ödeme reddedilirse hata fırlatılır ve sipariş, stok ayırma dahil geri alınır.
-        return charge(payment, order, user, request.email(), request.identityNumber(),
-                request.card(), request.forceThreeDS(), ip, idempotencyKey);
+        return payment;
     }
 
     /** Siparişlerim'den, ödemesi bekleyen siparişi kartla öder. */
     @Transactional
     public CheckoutResponse payExistingOrder(String username, Long orderId, PayOrderRequest request,
                                              String ip, String idempotencyKey) {
+        return payExistingOrder(OrderAccess.user(username), orderId, request, ip, idempotencyKey);
+    }
+
+    /** Misafirin takip sayfasından, ödemesi bekleyen siparişini öder. Deneme saatlik sınıra sayılır. */
+    @Transactional
+    public CheckoutResponse payGuestOrder(String token, Long orderId, PayOrderRequest request,
+                                          String ip, String idempotencyKey) {
         requireValidKey(idempotencyKey);
-        Payment payment = ownedPendingPayment(username, orderId);
+        OrderAccess access = OrderAccess.guest(token);
+        Order found = orders.findById(orderId).filter(access::allows)
+                .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
+        guestGuard.recordAttempt(ip, found.getGuestEmail());
+        return payExistingOrder(access, orderId, request, ip, idempotencyKey);
+    }
+
+    private CheckoutResponse payExistingOrder(OrderAccess access, Long orderId, PayOrderRequest request,
+                                              String ip, String idempotencyKey) {
+        requireValidKey(idempotencyKey);
+        Payment payment = ownedPendingPayment(access, orderId);
         Order order = payment.getOrder();
         return charge(payment, order, order.getUser(), request.email(), request.identityNumber(),
                 request.card(), request.forceThreeDS(), ip, idempotencyKey);
@@ -207,7 +306,13 @@ public class PaymentService {
     /** Ödemesi bekleyen siparişi iptal eder ve ayrılan stoğu geri bırakır. */
     @Transactional
     public void cancelPendingOrder(String username, Long orderId) {
-        Payment payment = ownedPendingPayment(username, orderId);
+        cancelPendingOrder(OrderAccess.user(username), orderId);
+    }
+
+    /** Ödemesi bekleyen siparişi iptal eder (hesap sahibi ya da takip anahtarlı misafir). */
+    @Transactional
+    public void cancelPendingOrder(OrderAccess access, Long orderId) {
+        Payment payment = ownedPendingPayment(access, orderId);
         requireNoChargeInFlight(payment);
         Order order = payment.getOrder();
         releaseStock(order);
@@ -268,11 +373,11 @@ public class PaymentService {
         log.info("Sipariş {} için {} TL iade edildi.", order.getId(), order.getTotal());
     }
 
-    private Payment ownedPendingPayment(String username, Long orderId) {
+    private Payment ownedPendingPayment(OrderAccess access, Long orderId) {
         Payment payment = payments.findByOrderIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
         Order order = payment.getOrder();
-        if (order.getUser() == null || !username.equals(order.getUser().getUsername())) {
+        if (!access.allows(order)) {
             throw new ResourceNotFoundException("Sipariş bulunamadı.");
         }
         if (!PENDING.equals(payment.getStatus())) {
@@ -283,8 +388,10 @@ public class PaymentService {
 
     private CheckoutResponse charge(Payment payment, Order order, User user, String email, String identityNumber,
                                     CheckoutRequest.Card card, boolean threeDS, String ip, String clientKey) {
-        // Anahtar kullanıcıya özel olsun: başka bir hesabın anahtarıyla çakışamaz.
-        String idempotencyKey = "u" + user.getId() + "-" + clientKey;
+        // Anahtar kullanıcıya özel olsun: başka bir hesabın anahtarıyla çakışamaz. Misafirin hesabı yok; anahtar
+        // tarayıcının ürettiği rastgele değerdir ve siparişe bağlanmaz: cevabı alamayıp aynı anahtarla tekrar
+        // gönderen misafirin yeni siparişi için iyzico-service kartı ikinci kez çekmez (anahtarı tanır).
+        String idempotencyKey = user != null ? "u" + user.getId() + "-" + clientKey : "g-" + clientKey;
         if (!threeDS && card != null) {
             return requestTwoDCharge(payment, order, startPayment(order, user, email, identityNumber, card, false, ip),
                     idempotencyKey);
@@ -493,10 +600,15 @@ public class PaymentService {
      */
     @Transactional
     public PaymentStatusResponse paymentStatus(String username, Long orderId) {
+        return paymentStatus(OrderAccess.user(username), orderId);
+    }
+
+    @Transactional
+    public PaymentStatusResponse paymentStatus(OrderAccess access, Long orderId) {
         Payment payment = payments.findByOrderIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
         Order order = payment.getOrder();
-        if (order.getUser() == null || !username.equals(order.getUser().getUsername())) {
+        if (!access.allows(order)) {
             throw new ResourceNotFoundException("Sipariş bulunamadı.");
         }
         if (!PENDING.equals(payment.getStatus()) || payment.getAttemptId() == null) {
@@ -633,6 +745,9 @@ public class PaymentService {
             payment.setStatus(REVIEW);
             order.setStatus(OrderStatus.PAYMENT_REVIEW);
         }
+        if (order.getUser() == null) {
+            return; // Misafirin sepeti tarayıcıda; ön yüz ödeme başarılı olunca kendisi boşaltır.
+        }
         users.findByIdForUpdate(order.getUser().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Kullanıcı bulunamadı."));
         cartItems.deleteAll(cartItems.findByUser_IdOrderByIdAsc(order.getUser().getId()));
@@ -713,7 +828,8 @@ public class PaymentService {
                 .toList();
         return new StartPayment(
                 order.getId(), order.getTotal(), threeDS, ip,
-                new IyzicoServiceClient.Buyer(user.getId().toString(), order.getFirstName(), order.getLastName(),
+                new IyzicoServiceClient.Buyer(user != null ? user.getId().toString() : "guest-" + order.getId(),
+                        order.getFirstName(), order.getLastName(),
                         email.trim(), order.getPhone(), identityNumber, order.getCity(), order.getAddress()),
                 new IyzicoServiceClient.Address(contactName, order.getCity(), order.getAddress()),
                 items,

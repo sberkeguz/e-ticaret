@@ -61,7 +61,7 @@ class PaymentServiceCheckoutFormRegressionTest {
     private final OutboxRelay outbox = mock(OutboxRelay.class);
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final PaymentService service = new PaymentService(orders, payments, products, users, cartItems,
-            iyzicoService, outbox, new TransactionTemplate(tm));
+            iyzicoService, outbox, new TransactionTemplate(tm), null);
 
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final Logger paymentLog = (Logger) LoggerFactory.getLogger(PaymentService.class);

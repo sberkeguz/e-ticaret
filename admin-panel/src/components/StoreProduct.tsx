@@ -5,7 +5,6 @@ import FavoriteButton from "./FavoriteButton";
 import type { ProductResponse } from "../types/api";
 import { formatRating } from "../reviews";
 import { stockLabel } from "../stockLabel";
-import useLoginGate from "../useLoginGate";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 
@@ -21,7 +20,6 @@ interface StoreProductProps {
 export default function StoreProduct({ product, scrollOnOpen = false }: StoreProductProps) {
     const navigate = useNavigate();
     const quantity = Number(product.stock ?? 0);
-    const requireLogin = useLoginGate();
     const rating = ratingText(product);
     return (
         // Kartın tamamı fareyle tıklanınca ürüne gider (kolaylık); klavye ve ekran okuyucu için asıl yol
@@ -53,7 +51,7 @@ export default function StoreProduct({ product, scrollOnOpen = false }: StorePro
                 <button className="button button-primary button-small" disabled={quantity <= 0}
                     onClick={(event) => {
                         event.stopPropagation();
-                        requireLogin(() => { if (addToCart(product)) void navigate("/checkout"); });
+                        if (addToCart(product)) void navigate("/checkout");
                     }}>Hemen al</button>
             </div>
         </article>

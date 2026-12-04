@@ -1,11 +1,13 @@
 package com.sarikaya.e_ticaret.payment.service;
 
+import com.sarikaya.e_ticaret.order.service.OrderAccess;
 import com.sarikaya.e_ticaret.payment.dto.PaymentStatusResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /**
  * "Ödemem ne oldu?" sorusunu bekleterek cevaplar (long polling). Ödeme hâlâ işleniyorsa cevap,
@@ -30,15 +32,24 @@ public class PaymentStatusLongPoll {
     }
 
     public DeferredResult<PaymentStatusResponse> status(String username, Long orderId, long waitMs) {
+        return status(() -> paymentService.paymentStatus(username, orderId), orderId, waitMs);
+    }
+
+    /** Takip anahtarlı misafirin sorusu (erişim kuralı verilir). */
+    public DeferredResult<PaymentStatusResponse> status(OrderAccess access, Long orderId, long waitMs) {
+        return status(() -> paymentService.paymentStatus(access, orderId), orderId, waitMs);
+    }
+
+    private DeferredResult<PaymentStatusResponse> status(Supplier<PaymentStatusResponse> lookup, Long orderId, long waitMs) {
         long wait = Math.clamp(waitMs, 0, MAX_WAIT_MS);
         if (wait == 0) {
             DeferredResult<PaymentStatusResponse> now = new DeferredResult<>();
-            now.setResult(paymentService.paymentStatus(username, orderId));
+            now.setResult(lookup.get());
             return now;
         }
         DeferredResult<PaymentStatusResponse> result =
-                new DeferredResult<>(wait, () -> paymentService.paymentStatus(username, orderId));
-        Waiter waiter = new Waiter(username, orderId, result);
+                new DeferredResult<>(wait, lookup::get);
+        Waiter waiter = new Waiter(lookup, orderId, result);
         // Önce bekleyen olarak kaydol, sonra bak: arada gelen olayın haberi kaybolmasın.
         waiters.add(orderId, waiter);
         result.onCompletion(() -> waiters.remove(orderId, waiter));
@@ -53,12 +64,12 @@ public class PaymentStatusLongPoll {
 
     /** Siparişin olayı işlenince uyanır; sonuç netse cevaplar, değilse beklemeye devam eder. */
     private final class Waiter implements Runnable {
-        private final String username;
+        private final Supplier<PaymentStatusResponse> lookup;
         private final Long orderId;
         private final DeferredResult<PaymentStatusResponse> result;
 
-        private Waiter(String username, Long orderId, DeferredResult<PaymentStatusResponse> result) {
-            this.username = username;
+        private Waiter(Supplier<PaymentStatusResponse> lookup, Long orderId, DeferredResult<PaymentStatusResponse> result) {
+            this.lookup = lookup;
             this.orderId = orderId;
             this.result = result;
         }
@@ -82,7 +93,7 @@ public class PaymentStatusLongPoll {
             if (result.isSetOrExpired()) {
                 return true;
             }
-            PaymentStatusResponse status = paymentService.paymentStatus(username, orderId);
+            PaymentStatusResponse status = lookup.get();
             if ("processing".equals(status.result())) {
                 return false;
             }

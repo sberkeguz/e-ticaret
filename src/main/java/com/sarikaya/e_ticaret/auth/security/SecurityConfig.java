@@ -100,6 +100,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/search", "/api/products/{id}").permitAll()
                         // Ürün yorumlarının özeti ve listesi misafire açık (yalnızca okuma; yazma uçları girişli)
                         .requestMatchers(HttpMethod.GET, "/api/products/*/reviews", "/api/products/*/reviews/summary").permitAll()
+                        // Misafir alışverişi: girişsiz ödeme; sipariş gizli takip anahtarıyla açılır
+                        // (GuestCheckoutController). Kötüye kullanım sınırı GuestCheckoutGuard'da.
+                        .requestMatchers("/api/guest/**").permitAll()
+                        // Ödeme ekranındaki "ödemeler geçici olarak alınamıyor" bandı misafire de gösterilir
+                        // (yalnızca açık/kapalı ve başlangıç zamanı döner).
+                        .requestMatchers(HttpMethod.GET, "/api/payments/availability").permitAll()
                         // Admin endpoint'leri sadece ADMIN rolüne açık
                         // (User.getAuthorities içinde "ROLE_" + role.name() olmalı)
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

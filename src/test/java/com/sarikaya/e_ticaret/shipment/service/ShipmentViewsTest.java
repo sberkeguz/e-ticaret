@@ -220,13 +220,13 @@ class ShipmentViewsTest {
     private static OrderResponse order(long id, OrderStatus status) {
         return new OrderResponse(id, "u", "Ad", "Soyad", "0555", "İl", "İlçe", "Mah", "Adres",
                 new BigDecimal("10.00"), status, AT,
-                List.of(new OrderResponse.Item(16L, "Ürün", new BigDecimal("5.00"), 2)), false, null);
+                List.of(new OrderResponse.Item(16L, "Ürün", new BigDecimal("5.00"), 2)), false, null, null);
     }
 
     private static OrderResponse order(long id, String firstName, String neighborhood, String address, BigDecimal total,
                                        List<OrderResponse.Item> items) {
         return new OrderResponse(id, "u", firstName, "Soyad", "0555", "İl", "İlçe", neighborhood, address,
-                total, OrderStatus.PREPARING, AT, items, false, null);
+                total, OrderStatus.PREPARING, AT, items, false, null, null);
     }
 
     private static OrderShipment shipment(long orderId, ShipmentStatus status) {

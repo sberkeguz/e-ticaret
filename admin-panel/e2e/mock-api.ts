@@ -62,6 +62,8 @@ export interface MockState {
     guestRequestsWithToken: string[];
     /** POST /api/auth/register gövdeleri. */
     registrations: { username: string }[];
+    /** Misafir siparişlerinin gizli takip anahtarları (sipariş numarası → anahtar). */
+    guestTokens: Record<number, string>;
     unknown: string[];
 }
 
@@ -127,6 +129,7 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         tokenExpired: false,
         guestRequestsWithToken: [],
         registrations: [],
+        guestTokens: {},
         unknown: [],
         ...overrides,
     };
@@ -179,7 +182,12 @@ const cartResponse = (state: MockState): CartItemResponse[] => state.cart.flatMa
 const isPublic = (method: string, path: string): boolean => path.startsWith("/api/auth/")
     || path.startsWith("/api/user/")
     || (method === "GET" && /^\/api\/products(\/search|\/\d+)?$/.test(path))
-    || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path));
+    || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path))
+    || path.startsWith("/api/guest/")
+    || (method === "GET" && path === "/api/payments/availability");
+
+/** Misafir siparişinin sahte takip anahtarı (gerçeği gibi 43 karakter, URL'de güvenli). */
+export const guestToken = (orderId: number): string => `t${orderId}`.padEnd(43, "x");
 
 /**
  * Oturum açık başlar (yenileme çereziyle token alınır) ve tüm /api istekleri sahte backend'e gider.
@@ -267,6 +275,49 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
         if ((match = path.match(/^\/api\/payments\/orders\/(\d+)\/status$/))) {
             const answer = state.statusAnswers.shift() ?? { result: "processing" as PaymentResult };
             return json(route, { result: answer.result, message: answer.message ?? null });
+        }
+        if (path === "/api/guest/checkout" && method === "POST") {
+            state.payments.push({ path, body });
+            const orderId = 100 + state.orders.length;
+            state.orders.unshift(order(orderId, {
+                username: null, guestEmail: String(body.email).toLowerCase(), paymentProcessing: true,
+                items: (body.items as { productId: number; quantity: number }[]).map((line) => {
+                    const item = state.products.find((candidate) => candidate.id === line.productId);
+                    return { productId: line.productId, productName: item?.name ?? "?", price: item?.price ?? 0, quantity: line.quantity };
+                }),
+            }));
+            state.guestTokens[orderId] = guestToken(orderId);
+            return json(route, {
+                payment: { result: "processing", orderId, threeDSHtmlContent: null, checkoutFormContent: null },
+                orderId, trackingToken: state.guestTokens[orderId],
+            });
+        }
+        if ((match = path.match(/^\/api\/guest\/orders\/(\d+)(\/details|\/status|\/pay|\/cancel)?$/))) {
+            const id = Number(match[1]);
+            const found = state.orders.find((item) => item.id === id);
+            if (!found || !state.guestTokens[id] || request.headers()["x-order-token"] !== state.guestTokens[id]) {
+                return json(route, { status: 404, code: "RESOURCE_NOT_FOUND", message: "Sipariş bulunamadı." }, 404);
+            }
+            if (!match[2]) return json(route, found);
+            if (match[2] === "/status") {
+                const next = state.statusAnswers.shift() ?? { result: "processing" as PaymentResult };
+                return json(route, { result: next.result, message: next.message ?? null });
+            }
+            if (match[2] === "/pay") {
+                state.payments.push({ path, body });
+                return json(route, { result: "processing", orderId: id, threeDSHtmlContent: null, checkoutFormContent: null });
+            }
+            if (match[2] === "/cancel") {
+                state.cancelled.push(id);
+                state.orders = state.orders.map((item) => (item.id === id ? { ...item, status: "CANCELLED" } : item));
+                return route.fulfill({ status: 204 });
+            }
+            return json(route, {
+                id, createdAt: found.createdAt, status: found.status, paymentStatus: "PENDING", total: found.total, paidAmount: 0,
+                firstName: found.firstName, lastName: found.lastName, phone: found.phone, city: found.city,
+                district: found.district, neighborhood: found.neighborhood, address: found.address,
+                items: found.items.map((item) => ({ ...item, brand: null, lineTotal: item.price * item.quantity })),
+            });
         }
         if ((match = path.match(/^\/api\/payments\/orders\/(\d+)\/cancel$/))) {
             const id = Number(match[1]);

@@ -9,4 +9,8 @@ public class TooManyRequestsException extends ApiException {
     public TooManyRequestsException() {
         super(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", MESSAGE);
     }
+
+    public TooManyRequestsException(String message) {
+        super(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", message);
+    }
 }

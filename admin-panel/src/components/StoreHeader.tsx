@@ -4,6 +4,7 @@ import { SessionEndedError } from "../api";
 import { cartCount, syncCart } from "../cart";
 import { clearSessionStorage } from "../favorites";
 import { loginPath, registerPath } from "../loginRedirect";
+import { rememberedGuestOrders, trackPath } from "../guestOrders";
 import { isLoggedIn, logoutSession } from "../session";
 
 interface StoreHeaderProps {
@@ -97,6 +98,12 @@ export default function StoreHeader({ search, syncCartOnMount = true }: StoreHea
                             </>
                         ) : (
                             <>
+                                <Link to="/cart" onClick={() => setOpen(false)} style={styles.link}>Sepetim ({count})</Link>
+                                {rememberedGuestOrders().map((order) => (
+                                    <Link key={order.id} to={trackPath(order.id, order.token)} onClick={() => setOpen(false)} style={styles.link}>
+                                        Siparişim #{order.id}
+                                    </Link>
+                                ))}
                                 <Link to={loginPath(here)} onClick={() => setOpen(false)} style={styles.link}>Giriş yap</Link>
                                 <Link to={registerPath(here)} onClick={() => setOpen(false)} style={styles.link}>Hesap oluştur</Link>
                             </>

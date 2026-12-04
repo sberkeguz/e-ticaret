@@ -82,7 +82,7 @@ class PaymentEventHandlerExtraChargedTest {
         PaymentService paymentService = new PaymentService(mock(OrderRepository.class), payments,
                 mock(ProductRepository.class), users, mock(CartItemRepository.class),
                 mock(IyzicoServiceClient.class), mock(OutboxRelay.class),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), null);
         return new PaymentEventHandler(processed, payments, paymentService, new ExtraPaymentAlerts(alertRepo),
                 new PaymentResultWaiters(), clock);
     }

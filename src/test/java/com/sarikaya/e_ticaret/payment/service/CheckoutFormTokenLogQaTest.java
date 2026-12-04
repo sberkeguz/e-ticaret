@@ -47,7 +47,7 @@ class CheckoutFormTokenLogQaTest {
     private final IyzicoServiceClient iyzicoService = mock(IyzicoServiceClient.class);
     private final PaymentService service = new PaymentService(mock(OrderRepository.class), payments,
             mock(ProductRepository.class), users, mock(CartItemRepository.class), iyzicoService,
-            mock(OutboxRelay.class), new TransactionTemplate(mock(PlatformTransactionManager.class)));
+            mock(OutboxRelay.class), new TransactionTemplate(mock(PlatformTransactionManager.class)), null);
 
     @Test
     void tokenIsNeverWrittenToTheLog(CapturedOutput output) {

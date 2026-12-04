@@ -300,7 +300,7 @@ export default function AdminOrders() {
                                     return (
                                         <tr key={order.id} onClick={() => setOpenId(openId === order.id ? null : order.id)} style={{ cursor: "pointer", verticalAlign: "top" }}>
                                             <td className="sticky-col">#{order.id}</td>
-                                            <td><b>{order.username}</b></td>
+                                            <td>{order.username ? <b>{order.username}</b> : <><span className="badge badge-gray">Misafir</span> {order.guestEmail}</>}</td>
                                             <td>
                                                 {order.firstName} {order.lastName}
                                                 <div className="section-caption">{order.phone}</div>

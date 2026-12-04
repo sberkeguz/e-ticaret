@@ -70,29 +70,37 @@ test("girişli menü bugünkü gibi: siparişlerim ve çıkış var, giriş yap 
     await expect(menu.getByRole("link", { name: "Giriş yap" })).toHaveCount(0);
 });
 
-test("misafir sepete ekleyince giriş sayfasına gider, girişten sonra aynı ürüne döner", async ({ page }) => {
+test("misafir sepete ekler: sepet tarayıcıda durur, girişten sonra hesabın sepetiyle birleşir", async ({ page }) => {
     const state = await mockBackend(page, guest());
+    state.cart = [{ productId: 1, quantity: 2 }]; // hesabın sunucudaki sepeti
     await page.goto("/product/1");
     await page.getByRole("button", { name: "Sepete ekle" }).click();
 
-    await expect(page).toHaveURL("/login?next=%2Fproduct%2F1");
-    expect(state.cart).toEqual([]);
+    await expect(page).toHaveURL("/product/1");
+    await expect(page.locator(".qty-stepper span")).toHaveText("1");
+    expect(state.guestRequestsWithToken).toEqual([]);
+
+    await page.getByRole("button", { name: "Hesap menüsünü aç" }).click();
+    await page.getByRole("dialog", { name: "Hesap menüsü" }).getByRole("link", { name: "Giriş yap" }).click();
     await login(page);
 
     await expect(page).toHaveURL("/product/1");
-    await expect(page.getByRole("heading", { level: 1, name: "Elma" })).toBeVisible();
+    // Adetler toplanır (stok sınırını sunucu uygular).
+    await expect.poll(() => state.cart).toEqual([{ productId: 1, quantity: 3 }]);
     expect(state.unknown).toEqual([]);
 });
 
-test("misafir favori ve hemen al denerse giriş sayfasına gider", async ({ page }) => {
-    await mockBackend(page, guest());
+test("misafir favori denerse giriş sayfasına gider; hemen al ödeme ekranını açar", async ({ page }) => {
+    const state = await mockBackend(page, guest());
     await page.goto("/home?q=elma");
     await appleCard(page).getByRole("button", { name: /favorilere ekle/ }).click();
     await expect(page).toHaveURL("/login?next=%2Fhome%3Fq%3Delma");
 
     await page.goto("/product/2");
     await page.getByRole("button", { name: "Hemen al" }).click();
-    await expect(page).toHaveURL("/login?next=%2Fproduct%2F2");
+    await expect(page).toHaveURL("/checkout");
+    await expect(page.getByText("Armut × 1")).toBeVisible();
+    expect(state.guestRequestsWithToken).toEqual([]);
 });
 
 test("misafir hesap oluşturur, girişten sonra kaldığı yere döner", async ({ page }) => {
@@ -120,7 +128,18 @@ for (const bad of ["//evil.com", "/\\evil.com", "https://evil.com", "evil.com"])
     });
 }
 
-for (const path of ["/cart", "/checkout", "/orders", "/profile", "/favorites", "/admin"]) {
+for (const path of ["/cart", "/checkout"]) {
+    test(`misafire açık sayfa (misafir alışverişi): ${path}`, async ({ page }) => {
+        const state = await mockBackend(page, guest());
+        await page.goto(path);
+        await expect(page).toHaveURL(path);
+        await expect(page.getByRole("heading", { name: "Sepetiniz boş" })).toBeVisible();
+        expect(state.guestRequestsWithToken).toEqual([]);
+        expect(state.unknown).toEqual([]);
+    });
+}
+
+for (const path of ["/orders", "/profile", "/favorites", "/admin"]) {
     test(`misafire kapalı sayfa giriş sayfasına gider: ${path}`, async ({ page }) => {
         await mockBackend(page, guest());
         await page.goto(path);

@@ -50,7 +50,7 @@ class PaymentServiceTest {
     /** Sahte işlem yöneticisi: işlemin ne zaman açılıp kaydedildiğini sınamak için. */
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private final PaymentService service = new PaymentService(orders, payments, products, users, cartItems, iyzicoService, outbox,
-            new TransactionTemplate(transactionManager));
+            new TransactionTemplate(transactionManager), null);
 
     private static final String KEY = "6f1c2a8e-3b4d-4c5e-9f00-112233445566";
     private static final UUID ATTEMPT = UUID.fromString("0b6c1f7e-1111-4222-8333-944455566677");

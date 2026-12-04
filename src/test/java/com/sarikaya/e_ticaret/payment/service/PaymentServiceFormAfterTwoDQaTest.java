@@ -49,7 +49,7 @@ class PaymentServiceFormAfterTwoDQaTest {
     private final CartItemRepository cartItems = mock(CartItemRepository.class);
     private final IyzicoServiceClient iyzicoService = mock(IyzicoServiceClient.class);
     private final PaymentService service = new PaymentService(orders, payments, products, users, cartItems,
-            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(mock(PlatformTransactionManager.class)));
+            iyzicoService, mock(OutboxRelay.class), new TransactionTemplate(mock(PlatformTransactionManager.class)), null);
 
     /**
      * KIRMIZI. Adımlar: 2D reddedildi (PaymentFailed: lastAttemptStatus=FAILED, rezervasyon yeniden başladı)

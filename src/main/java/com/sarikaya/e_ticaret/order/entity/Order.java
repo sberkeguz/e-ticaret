@@ -18,9 +18,30 @@ public class Order {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    /** Hesaplı siparişte sahibi; misafir siparişinde boş (o zaman guest* alanları dolu, bkz. V30). */
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id")
     private User user;
+
+    /** Misafirin e-postası (yalnız misafir siparişinde). */
+    @Column(length = 254)
+    private String guestEmail;
+
+    /** Gizli takip anahtarının SHA-256 özeti (hex); anahtarın kendisi saklanmaz. */
+    @Column(length = 64)
+    private String guestTokenHash;
+
+    /** Siparişi açan isteğin anahtarının SHA-256 özeti (aynı anahtarla tekrar deneme aynı siparişi bulur). */
+    @Column(length = 64)
+    private String guestRequestKeyHash;
+
+    /** Siparişi veren misafirin IP adresi (kötüye kullanım sınırı için). */
+    @Column(length = 45)
+    private String guestIp;
+
+    public boolean isGuest() {
+        return user == null;
+    }
 
     private String firstName;
     private String lastName;

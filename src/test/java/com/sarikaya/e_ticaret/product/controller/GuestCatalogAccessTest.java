@@ -118,12 +118,17 @@ class GuestCatalogAccessTest {
         assertRejected(put("/api/cart").contentType(MediaType.APPLICATION_JSON).content("{\"items\":[]}"));
         assertRejected(get("/api/orders"));
         assertRejected(get("/api/orders/1/details"));
-        assertRejected(get("/api/payments/availability"));
         assertRejected(post("/api/payments/checkout").contentType(MediaType.APPLICATION_JSON).content("{}"));
         assertRejected(post("/api/payments/orders/1/pay").contentType(MediaType.APPLICATION_JSON).content("{}"));
         assertRejected(get("/api/profile"));
         assertRejected(get("/api/admin/products"));
         assertRejected(get("/api/admin/orders"));
+    }
+
+    /** Misafir alışverişi: ödeme ekranındaki "ödemeler alınamıyor" bandı misafire de açık (yalnız açık/kapalı). */
+    @Test
+    void guestCanSeePaymentAvailability() throws Exception {
+        assertEquals(200, mvc.perform(get("/api/payments/availability")).andReturn().getResponse().getStatus());
     }
 
     /** Girişsiz istek mevcut davranışla reddedilir: kodsuz 403 (ön yüz bunu giriş sayfasına yönlendirir). */

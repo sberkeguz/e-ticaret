@@ -84,9 +84,60 @@ const fromServer = (items: CartItemResponse[]): CartItem[] => items.map((item) =
     quantity: item.quantity,
 }));
 
+/**
+ * Misafirin sepeti yalnızca tarayıcıda durur: stok ve fiyat ürün sayfalarından tazelenir. Tükenen ya da
+ * satıştan kalkan ürün sepetten çıkar, fazla adet stoğa iner (girişli sepetteki kuralla aynı).
+ */
+const refreshGuestCart = async (): Promise<void> => {
+    const before = getCart();
+    if (before.length === 0) return;
+    const found = new Map<number, ProductResponse | null>();
+    await Promise.all(before.map(async (item) => {
+        const response = await apiFetch(`/api/products/${encodeURIComponent(item.id)}`);
+        if (response.status === 404) { found.set(item.id, null); return; }
+        if (!response.ok) throw new Error("Sepet stokları kontrol edilemedi.");
+        found.set(item.id, await response.json());
+    }));
+    if (isLoggedIn()) return; // bu arada giriş yapıldı: hesabın sepeti geçerli
+
+    const notices: string[] = [];
+    const soldOut: CartItem[] = [];
+    const items: CartItem[] = [];
+    // Bu arada kullanıcı sepeti değiştirmiş olabilir: güncel sepet üzerinden ilerlenir.
+    for (const item of getCart()) {
+        const product = found.get(item.id);
+        if (product === undefined) { items.push(item); continue; }
+        const stock = Number(product?.stock ?? 0);
+        if (!product || stock <= 0) {
+            soldOut.push({ ...item, stock: 0, quantity: 1 });
+            notices.push(`${item.name} tükendi ve sepetinizden çıkarıldı.`);
+            continue;
+        }
+        const quantity = Math.min(item.quantity, stock);
+        if (quantity < item.quantity) notices.push(`${item.name}: stokta ${quantity} adet kaldı, sepetiniz güncellendi.`);
+        items.push({ ...item, name: product.name, price: product.price, imageUrl: product.imageUrl, stock, quantity });
+    }
+    if (soldOut.length) {
+        const soldOutIds = new Set(soldOut.map((item) => item.id));
+        saveRemoved([...soldOut, ...getRemoved().filter((item) => !soldOutIds.has(item.id))]);
+    }
+    localStorage.setItem(KEY, JSON.stringify(items));
+    window.dispatchEvent(new Event("cart-changed"));
+    if (notices.length) {
+        window.dispatchEvent(new CustomEvent<CartAdjustedDetail>("cart-adjusted", { detail: { messages: notices } }));
+    }
+};
+
+/** Sepeti boşaltır (misafir siparişi açılınca: ürünler artık o siparişte ayrılmış durumda). */
+export const clearCart = (): void => {
+    saveRemoved([]);
+    save([]);
+};
+
 export const syncCart = async (): Promise<void> => {
     const username = localStorage.getItem("username");
-    if (!isLoggedIn() || !username) return;
+    if (!isLoggedIn()) return refreshGuestCart();
+    if (!username) return;
     await syncQueue;
     if (syncFailure?.username === username) throw syncFailure.error;
     const response = await apiFetch("/api/cart");

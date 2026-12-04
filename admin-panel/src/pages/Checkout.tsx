@@ -2,9 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type SyntheticEvent } from
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { PAYMENT_PENDING } from "../orderStatus";
 import { apiFetch } from "../api";
-import { getCart, syncCart, type CartItem } from "../cart";
+import { clearCart, getCart, syncCart, type CartItem } from "../cart";
+import { guestFetch, rememberGuestOrder, tokenFromHash, trackPath } from "../guestOrders";
+import { isLoggedIn } from "../session";
 import type {
-    ApiError, CheckoutCard, CheckoutRequest, CheckoutResponse, OrderResponse, PayOrderRequest, PaymentStatusResponse, ProfileResponse,
+    ApiError, CheckoutCard, CheckoutRequest, CheckoutResponse, GuestCheckoutResponse, OrderResponse, PayOrderRequest,
+    PaymentStatusResponse, ProfileResponse,
 } from "../types/api";
 import StoreHeader from "../components/StoreHeader";
 import useLiveCart from "../useLiveCart";
@@ -46,6 +49,19 @@ const luhnValid = (number: string): boolean => {
     return number.length >= 15 && sum % 10 === 0;
 };
 export const PAYMENT_REASON_KEY = "payment-reason";
+const GUEST_KEY = "guest-checkout-key";
+const readGuestKey = (): string | null => {
+    try {
+        const value = sessionStorage.getItem(GUEST_KEY);
+        return value && /^[A-Za-z0-9-]{8,64}$/.test(value) ? value : null;
+    } catch {
+        return null;
+    }
+};
+const storeGuestKey = (key: string): string => {
+    try { sessionStorage.setItem(GUEST_KEY, key); } catch { /* gizli sekme vb.: yalnız bellekte kalır */ }
+    return key;
+};
 // Ödeme genelde 0,5 sn içinde biter: ilk soru erken, sonrakiler saniyede bir.
 // Sunucu cevabı sonuç gelene kadar bekletir (en fazla PROCESSING_WAIT_MS); sonuç gelir gelmez döner.
 const PROCESSING_WAIT_MS = 10000;
@@ -78,6 +94,13 @@ export default function Checkout() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const payOrderId = searchParams.get("order");
+    // Misafir (hesapsız) alışveriş: sipariş /api/guest uçlarıyla açılır. Var olan misafir siparişini
+    // ödemede takip anahtarı adresin # kısmından gelir (/checkout?order=12#t=...).
+    const [guest] = useState(() => !isLoggedIn());
+    const [guestToken, setGuestToken] = useState<string | null>(() => tokenFromHash(window.location.hash));
+    /** Ödeme bitince (ya da sonucu belirsizken) gidilecek sayfa: girişlide Siparişlerim, misafirde takip sayfası. */
+    const resultPath = (outcome: string, orderId: number | string | null = payOrderId, token = guestToken): string =>
+        guest && orderId && token ? trackPath(orderId, token, outcome) : `/orders?payment=${encodeURIComponent(outcome)}`;
     const [payOrder, setPayOrder] = useState<OrderResponse | null>(null);
     const [items, setItems] = useState<CheckoutItem[]>(() => (payOrderId ? [] : getCart()));
     const [stockLoading, setStockLoading] = useState(true);
@@ -92,7 +115,11 @@ export default function Checkout() {
     const threeDSFrame = useRef<HTMLIFrameElement>(null);
     // Her ödeme denemesinin anahtarı. Cevap gelmeden bağlantı koparsa tekrar gönderimde aynı anahtar
     // gider; sunucu bunu aynı deneme sayar ve kartı ikinci kez çekmez. Cevap gelince yeni anahtar üretilir.
-    const paymentKey = useRef(crypto.randomUUID());
+    // Misafirde yeni sipariş isteğinin anahtarı bu sekmede de saklanır: cevap gelmeden bağlantı koptuysa ya da
+    // sayfa yenilendiyse tekrar gönderimde aynı anahtar gider ve sunucu yeni sipariş açmak yerine aynı siparişi
+    // (yeni takip anahtarıyla) döndürür. Anahtar yalnız kesin bir cevap gelince yenilenir.
+    const guestCheckoutKey = guest && !payOrderId;
+    const paymentKey = useRef(guestCheckoutKey ? (readGuestKey() ?? storeGuestKey(crypto.randomUUID())) : crypto.randomUUID());
     // Ödeme sürerken sepet yenilenmez; diğer zamanlarda başka biri ürünü bitirirse anında görülür.
     const [cartNotice, clearCartNotice] = useLiveCart(!payOrderId && !saving && !threeDSHtml && !processingOrderId);
     const [forceThreeDS, setForceThreeDS] = useState(false);
@@ -103,14 +130,31 @@ export default function Checkout() {
     const [districtId, setDistrictId] = useState("");
     const [addressLoadFailed, setAddressLoadFailed] = useState(false);
     const [profileAddress, setProfileAddress] = useState<ProfileResponse | null>(null);
+    // 3D Secure çerçevesi açıkken hangi siparişin ödendiği (misafirde sonuç takip sayfasında gösterilir).
+    const [threeDSOrderId, setThreeDSOrderId] = useState<number | string | null>(payOrderId);
+    // Olay dinleyicileri her zaman güncel sipariş/anahtarla yönlendirsin diye.
+    const resultPathRef = useRef((outcome: string, orderId?: number | string | null) => resultPath(outcome, orderId));
+    useEffect(() => {
+        resultPathRef.current = (outcome, orderId) => resultPath(outcome, orderId ?? threeDSOrderId);
+    });
 
     useEffect(() => {
         if (!payOrderId) return undefined;
         let active = true;
-        apiFetch("/api/orders")
-            .then(async (response) => {
+        const load = async (): Promise<OrderResponse | undefined> => {
+            if (!guest) {
+                const response = await apiFetch("/api/orders");
                 if (!response.ok) throw new Error("Sipariş yüklenemedi.");
-                const order = ((await response.json()) as OrderResponse[]).find((item) => String(item.id) === payOrderId);
+                return ((await response.json()) as OrderResponse[]).find((item) => String(item.id) === payOrderId);
+            }
+            if (!guestToken) throw new Error("Sipariş bağlantısı geçersiz. Size verilen takip bağlantısını kullanın.");
+            const response = await guestFetch(`/api/guest/orders/${encodeURIComponent(payOrderId)}`, guestToken);
+            if (response.status === 404) return undefined;
+            if (!response.ok) throw new Error("Sipariş yüklenemedi.");
+            return response.json();
+        };
+        load()
+            .then((order) => {
                 if (!order) throw new Error("Sipariş bulunamadı.");
                 if (order.status !== PAYMENT_PENDING) throw new Error("Bu siparişin ödemesi artık beklemede değil.");
                 if (!active) return;
@@ -123,7 +167,7 @@ export default function Checkout() {
             .catch((loadError) => { if (active) setStockError(loadError.message || "Sipariş yüklenemedi."); })
             .finally(() => { if (active) setStockLoading(false); });
         return () => { active = false; };
-    }, [payOrderId]);
+    }, [payOrderId, guest, guestToken]);
 
     useEffect(() => {
         if (payOrderId) return undefined;
@@ -141,6 +185,7 @@ export default function Checkout() {
     }, []);
 
     useEffect(() => {
+        if (guest) return undefined; // misafirin profili yok; bilgileri formda kendisi girer
         let active = true;
         apiFetch("/api/profile")
             .then(async (response) => {
@@ -163,7 +208,7 @@ export default function Checkout() {
             })
             .catch((loadError) => { if (active) setError(loadError.message || "Profil bilgileri yüklenemedi."); });
         return () => { active = false; };
-    }, []);
+    }, [guest]);
 
     useEffect(() => {
         if (!profileAddress?.city || provinces.length === 0) return undefined;
@@ -274,32 +319,53 @@ export default function Checkout() {
         setSaving(true);
         try {
             let response;
+            const path = guest
+                ? (payOrderId ? `/api/guest/orders/${encodeURIComponent(payOrderId)}/pay` : "/api/guest/checkout")
+                : (payOrderId ? `/api/payments/orders/${encodeURIComponent(payOrderId)}/pay` : "/api/payments/checkout");
+            const request: RequestInit = {
+                method: "POST",
+                headers: { "Idempotency-Key": paymentKey.current },
+                body: JSON.stringify(body),
+            };
             try {
-                response = await apiFetch(payOrderId ? `/api/payments/orders/${encodeURIComponent(payOrderId)}/pay` : "/api/payments/checkout", {
-                    method: "POST",
-                    headers: { "Idempotency-Key": paymentKey.current },
-                    body: JSON.stringify(body),
-                });
+                response = guest && payOrderId && guestToken ? await guestFetch(path, guestToken, request) : await apiFetch(path, request);
             } catch {
                 // Cevap gelmedi: ödeme alınmış olabilir. Anahtar aynı kalır, tekrar denemek güvenli.
-                throw new Error("Bağlantı kesildi. Siparişlerim sayfasını kontrol edin veya aynı bilgilerle tekrar deneyin.");
+                throw new Error(guest
+                    ? "Bağlantı kesildi. Aynı bilgilerle tekrar deneyin: siparişiniz açıldıysa aynı sipariş gösterilir, kartınızdan iki kez çekilmez."
+                    : "Bağlantı kesildi. Siparişlerim sayfasını kontrol edin veya aynı bilgilerle tekrar deneyin.");
             }
-            paymentKey.current = crypto.randomUUID();
-            const result: (CheckoutResponse & Partial<ApiError>) | null = await response.json().catch(() => null);
-            if (!response.ok) throw new Error(result?.message || "Ödeme alınamadı.");
+            // 5xx: işlem sonucu belirsiz olabilir; misafirde anahtar korunur (tekrar deneme aynı siparişi bulur).
+            if (!guestCheckoutKey) paymentKey.current = crypto.randomUUID();
+            else if (response.status < 500) paymentKey.current = storeGuestKey(crypto.randomUUID());
+            const raw: ((CheckoutResponse | GuestCheckoutResponse) & Partial<ApiError>) | null = await response.json().catch(() => null);
+            if (!response.ok) throw new Error(raw?.message || "Ödeme alınamadı.");
+            let result = raw as CheckoutResponse | null;
+            let orderId: number | string | null = payOrderId;
+            let token = guestToken;
+            if (guest && !payOrderId && raw && "trackingToken" in raw) {
+                // Yeni misafir siparişi: anahtar yalnız bu cevapta gelir. Hatırla, sepeti boşalt (ürünler siparişte ayrıldı).
+                result = raw.payment;
+                orderId = raw.orderId;
+                token = raw.trackingToken;
+                rememberGuestOrder(raw.orderId, raw.trackingToken);
+                setGuestToken(raw.trackingToken);
+                clearCart();
+            }
             setCard((current) => ({ ...current, number: "", cvc: "" }));
-            if (result?.result === "processing" && result.orderId) {
-                setProcessingOrderId(result.orderId);
+            if (result?.result === "processing" && (result.orderId ?? orderId)) {
+                setProcessingOrderId(Number(result.orderId ?? orderId));
                 setSaving(false);
                 return;
             }
             if (result?.result === "threeds" && result.threeDSHtmlContent) {
+                setThreeDSOrderId(orderId);
                 setThreeDSHtml(result.threeDSHtmlContent);
                 setSaving(false);
                 return;
             }
             const outcome = result && PAYMENT_RESULTS.includes(result.result) ? result.result : "pending";
-            void navigate(`/orders?payment=${outcome}`, { replace: true });
+            void navigate(resultPath(outcome, orderId, token), { replace: true });
         } catch (saveError) {
             setSaving(false);
             setError((saveError as Error).message || "Ödeme alınamadı.");
@@ -319,7 +385,7 @@ export default function Checkout() {
                 return;
             }
             if (data?.type !== "iyzico-payment-result" || !PAYMENT_RESULTS.includes(data.result)) return;
-            void navigate(`/orders?payment=${encodeURIComponent(data.result)}`, { replace: true });
+            void navigate(resultPathRef.current(data.result), { replace: true });
         };
         window.addEventListener("message", onMessage);
         return () => window.removeEventListener("message", onMessage);
@@ -333,7 +399,7 @@ export default function Checkout() {
             if (location.origin !== window.location.origin || location.pathname !== "/orders") return;
             const result = new URLSearchParams(location.search).get("payment");
             if (result && PAYMENT_RESULTS.includes(result)) {
-                void navigate(`/orders?payment=${encodeURIComponent(result)}`, { replace: true });
+                void navigate(resultPathRef.current(result), { replace: true });
             }
         } catch (loadError) {
             if ((loadError as Error).name !== "SecurityError") throw loadError;
@@ -354,9 +420,11 @@ export default function Checkout() {
         const check = async () => {
             let retryAfter = 0;
             try {
-                const response = await apiFetch(
-                    `/api/payments/orders/${encodeURIComponent(processingOrderId)}/status?waitMs=${PROCESSING_WAIT_MS}`,
-                    { signal: controller.signal });
+                const response = guest && guestToken
+                    ? await guestFetch(`/api/guest/orders/${encodeURIComponent(processingOrderId)}/status?waitMs=${PROCESSING_WAIT_MS}`,
+                        guestToken, { signal: controller.signal })
+                    : await apiFetch(`/api/payments/orders/${encodeURIComponent(processingOrderId)}/status?waitMs=${PROCESSING_WAIT_MS}`,
+                        { signal: controller.signal });
                 const status: PaymentStatusResponse | null = response.ok ? await response.json() : null;
                 if (!active) return;
                 // "processing": sunucu zaten bekletti, hemen tekrar sor. Başka bir ara durum ya da
@@ -368,7 +436,7 @@ export default function Checkout() {
                         if (status.message) sessionStorage.setItem(PAYMENT_REASON_KEY, status.message);
                         else sessionStorage.removeItem(PAYMENT_REASON_KEY);
                     } catch { /* gizli sekme vb.: sebepsiz devam */ }
-                    void navigate(`/orders?payment=${status.result}`, { replace: true });
+                    void navigate(resultPathRef.current(status.result, processingOrderId), { replace: true });
                     return;
                 }
             } catch {
@@ -377,14 +445,14 @@ export default function Checkout() {
             }
             if (!active) return;
             if (Date.now() >= giveUpAt) {
-                void navigate("/orders?payment=pending", { replace: true });
+                void navigate(resultPathRef.current("pending", processingOrderId), { replace: true });
                 return;
             }
             timer = setTimeout(check, retryAfter);
         };
         void check();
         return () => { active = false; controller.abort(); clearTimeout(timer); };
-    }, [processingOrderId, navigate]);
+    }, [processingOrderId, navigate, guest, guestToken]);
 
     const locked = saving || Boolean(threeDSHtml) || Boolean(processingOrderId);
     // RabbitMQ kapalıyken 3D Secure'suz ödeme alınmaz; 3D Secure doğrudan çalıştığı için o seçilebilir.

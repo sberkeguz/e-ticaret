@@ -14,11 +14,13 @@ import java.util.List;
 public record AdminOrderResponse(Long id, String username, String firstName, String lastName, String phone,
                                  String city, String district, String neighborhood, String address, BigDecimal total,
                                  OrderStatus status, Instant createdAt, List<OrderResponse.Item> items,
-                                 boolean paymentProcessing, boolean canShip, AdminShipment shipment) {
+                                 boolean paymentProcessing, boolean canShip, AdminShipment shipment,
+                                 /** Misafir siparişinde e-posta (username null); hesaplıda null. */
+                                 String guestEmail) {
 
     public static AdminOrderResponse of(OrderResponse order, boolean canShip, AdminShipment shipment) {
         return new AdminOrderResponse(order.id(), order.username(), order.firstName(), order.lastName(), order.phone(),
                 order.city(), order.district(), order.neighborhood(), order.address(), order.total(), order.status(),
-                order.createdAt(), order.items(), order.paymentProcessing(), canShip, shipment);
+                order.createdAt(), order.items(), order.paymentProcessing(), canShip, shipment, order.guestEmail());
     }
 }

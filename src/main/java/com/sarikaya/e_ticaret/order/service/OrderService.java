@@ -58,15 +58,24 @@ public class OrderService {
     }
 
     private OrderResponse toResponse(Order o, boolean paymentProcessing) {
-        return new OrderResponse(o.getId(), o.getUser().getUsername(), o.getFirstName(), o.getLastName(),
+        return new OrderResponse(o.getId(), o.getUser() == null ? null : o.getUser().getUsername(),
+                o.getFirstName(), o.getLastName(),
                 o.getPhone(), o.getCity(), o.getDistrict(), o.getNeighborhood(), o.getAddress(), o.getTotal(), o.getStatus(),
                 o.getCreatedAt(),
                 o.getItems().stream()
                         .map(i -> new OrderResponse.Item(i.getProductId(), i.getProductName(), i.getPrice(), i.getQuantity()))
                         .toList(),
-                paymentProcessing, null);
+                paymentProcessing, null, o.getGuestEmail());
     }
 
+
+    /** Erişimi olan (ör. takip anahtarlı misafir) için tek sipariş; yoksa 404 "Sipariş bulunamadı.". */
+    @Transactional(readOnly = true)
+    public OrderResponse findAccessible(OrderAccess access, Long id) {
+        Order order = orders.findById(id).filter(access::allows)
+                .orElseThrow(() -> new ResourceNotFoundException("Sipariş bulunamadı."));
+        return toResponse(order, !payments.findOrderIdsWithChargeInFlight(List.of(id)).isEmpty());
+    }
 
     @Transactional(readOnly = true)
     public List<OrderResponse> findMine(String username) {

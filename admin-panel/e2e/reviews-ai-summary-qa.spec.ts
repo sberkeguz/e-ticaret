@@ -387,15 +387,15 @@ test("QA tükenen ürün: eylem alanında 'Tükendi' ve 'Hemen al' pasif; tıkla
 
 test.describe("QA misafir", () => {
     for (const label of ["Sepete ekle", "Hemen al"]) {
-        test(`misafir kart eylem alanında '${label}' → giriş sayfası (?next=), sepete bir şey eklenmez, token'lı istek yok`, async ({ page }) => {
+        test(`misafir kart eylem alanında '${label}' → ürün tarayıcıdaki sepete eklenir, token'lı istek yok`, async ({ page }) => {
             const state = newState({ guest: true });
             await mockBackend(page, state);
             await page.goto("/home");
             const target = await hoverCard(page, "Elma");
             await target.getByRole("button", { name: label }).click();
-            await expect(page).toHaveURL(/\/login\?next=/);
-            expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => /cart/i.test(key)).map((key) => localStorage.getItem(key))))
-                .not.toContainEqual(expect.stringContaining("\"id\":1"));
+            if (label === "Hemen al") await expect(page).toHaveURL("/checkout");
+            else await expect(page).toHaveURL("/home");
+            await expect.poll(() => page.evaluate(() => localStorage.getItem("cart"))).toContain("\"id\":1");
             expect(state.cart).toEqual([]);
             expect(state.guestRequestsWithToken).toEqual([]);
         });

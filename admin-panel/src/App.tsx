@@ -10,6 +10,7 @@ import Checkout from "./pages/Checkout";
 import Profile from "./pages/Profile";
 import MyOrders from "./pages/MyOrders";
 import Favorites from "./pages/Favorites";
+import GuestOrder from "./pages/GuestOrder";
 
 // Admin sayfaları ayrı dosyalarda: müşteri mağazayı açarken admin kodunu indirmez.
 const AdminPanel = lazy(() => import("./pages/AdminPanel"));
@@ -108,23 +109,10 @@ export default function App() {
             <Route path="/home" element={<UserHome />} />
             <Route path="/product/:id" element={<ProductDetail />} />
 
-            <Route
-                path="/cart"
-                element={
-                    <ProtectedRoute>
-                        <Cart />
-                    </ProtectedRoute>
-                }
-            />
-
-            <Route
-                path="/checkout"
-                element={
-                    <ProtectedRoute>
-                        <Checkout />
-                    </ProtectedRoute>
-                }
-            />
+            {/* Sepet ve ödeme misafire de açık (misafir alışverişi); misafir siparişi gizli bağlantıyla izlenir. */}
+            <Route path="/cart" element={<Cart />} />
+            <Route path="/checkout" element={<Checkout />} />
+            <Route path="/track/:id" element={<GuestOrder />} />
 
             <Route
                 path="/profile"

@@ -115,7 +115,7 @@ class PaymentReconciliationPropertyQaTest {
         PaymentService paymentService = new PaymentService(mock(OrderRepository.class), payments,
                 mock(ProductRepository.class), users, mock(CartItemRepository.class),
                 mock(IyzicoServiceClient.class), mock(OutboxRelay.class),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), null);
         PaymentAlertRepository alertRepo = mock(PaymentAlertRepository.class);
         when(alertRepo.existsByAttemptId(any())).thenAnswer(inv ->
                 alerts.stream().anyMatch(a -> a.getAttemptId().equals(inv.getArgument(0))));

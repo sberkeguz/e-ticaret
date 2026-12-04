@@ -58,7 +58,7 @@ class PaymentEventHandlerAttemptSwitchTest {
     private final PaymentService paymentService = new PaymentService(
             mock(OrderRepository.class), payments, mock(ProductRepository.class), users, cartItems,
             mock(IyzicoServiceClient.class), mock(OutboxRelay.class),
-            new TransactionTemplate(mock(PlatformTransactionManager.class)));
+            new TransactionTemplate(mock(PlatformTransactionManager.class)), null);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-12T10:00:30Z"), ZoneOffset.UTC);
     private final PaymentEventHandler handler = new PaymentEventHandler(
             processed, payments, paymentService, extraPayments, new PaymentResultWaiters(), clock);

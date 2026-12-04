@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { OrderDetailResponse, OrderResponse, OrderStatus } from "../types/api";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api";
+import { guestFetch } from "../guestOrders";
 import StoreHeader from "../components/StoreHeader";
 import CustomerShipmentInfo from "../components/CustomerShipmentInfo";
 import { clearRemoved } from "../cart";
@@ -13,7 +14,7 @@ import { PAYMENT_REASON_KEY } from "./Checkout";
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 const formatDate = (value: string): string => new Date(value).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
 
-function Tracker({ status, processing }: { status: OrderStatus; processing: boolean }) {
+export function Tracker({ status, processing }: { status: OrderStatus; processing: boolean }) {
     if (status === PAYMENT_PENDING && processing) {
         return <span className="badge badge-amber">Ödemeniz işleniyor</span>;
     }
@@ -35,13 +36,14 @@ function Tracker({ status, processing }: { status: OrderStatus; processing: bool
 
 const formatLongDate = (value: string): string => new Date(value).toLocaleString("tr-TR", { dateStyle: "long", timeStyle: "short" });
 
-function OrderDetails({ orderId }: { orderId: number }) {
+/** Sipariş ayrıntısı. guestToken verilirse misafir ucundan (takip anahtarıyla) yüklenir. */
+export function OrderDetails({ orderId, guestToken }: { orderId: number; guestToken?: string }) {
     const [detail, setDetail] = useState<OrderDetailResponse | null>(null);
     const [error, setError] = useState("");
 
     useEffect(() => {
         let active = true;
-        apiFetch(`/api/orders/${orderId}/details`)
+        (guestToken ? guestFetch(`/api/guest/orders/${orderId}/details`, guestToken) : apiFetch(`/api/orders/${orderId}/details`))
             .then(async (response) => {
                 if (!response.ok) throw new Error("Sipariş detayları yüklenemedi.");
                 const data = await response.json();
@@ -49,7 +51,7 @@ function OrderDetails({ orderId }: { orderId: number }) {
             })
             .catch((loadError) => { if (active) setError(loadError.message || "Sipariş detayları yüklenemedi."); });
         return () => { active = false; };
-    }, [orderId]);
+    }, [orderId, guestToken]);
 
     if (error) return <p className="error-banner" role="alert">{error}</p>;
     if (!detail) return <p className="section-caption">Detaylar yükleniyor...</p>;

@@ -43,10 +43,10 @@ export function currentPath(): string {
 }
 
 /**
- * Misafire açık mağaza sayfası mı (ana sayfa, ürün detayı)? Yönlendirici yolları büyük/küçük harf
- * duyarsız eşleştirdiği için karşılaştırma küçük harfle yapılır.
+ * Misafire açık mağaza sayfası mı (ana sayfa, ürün detayı, sepet, ödeme, misafir sipariş takibi)?
+ * Yönlendirici yolları büyük/küçük harf duyarsız eşleştirdiği için karşılaştırma küçük harfle yapılır.
  */
 export function isPublicPath(pathname: string): boolean {
     const path = pathname.toLowerCase();
-    return path === "/home" || path === "/home/" || /^\/product\/[^/]+\/?$/.test(path);
+    return /^\/(home|cart|checkout)\/?$/.test(path) || /^\/(product|track)\/[^/]+\/?$/.test(path);
 }

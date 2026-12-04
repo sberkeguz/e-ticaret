@@ -66,13 +66,14 @@ test("QA: USER, next=/admin/users ile girerse yönetim sayfasına değil mağaza
     await expect(page).toHaveURL("/home");
 });
 
-test("QA: misafir çift tıklama: sepete ekle iki kez basılınca tek giriş sayfası, sepet boş", async ({ page }) => {
+test("QA: misafir çift tıklama: sepete ekle iki kez basılınca sayfada kalır, sepet yalnız tarayıcıda", async ({ page }) => {
     const state = await mockBackend(page, guest());
     await page.goto("/product/1");
     await page.getByRole("button", { name: "Sepete ekle" }).dblclick();
-    await expect(page).toHaveURL("/login?next=%2Fproduct%2F1");
+    await expect(page).toHaveURL("/product/1");
+    const cart = await page.evaluate(() => JSON.parse(localStorage.getItem("cart") ?? "[]") as { id: number; quantity: number }[]);
+    expect(cart.map((item) => item.id)).toEqual([1]);
     expect(state.cart).toEqual([]);
-    expect(await page.evaluate(() => localStorage.getItem("cart"))).toBeNull();
     expect(state.guestRequestsWithToken).toEqual([]);
 });
 
@@ -135,8 +136,8 @@ test("QA: oturumu düşmüş kullanıcı ürün detayında misafir olarak kalır
 /** Korumalı sayfada bugünkü gibi giriş sayfasına kaldığı yerle gidilir. */
 test("QA: oturumu düşmüş kullanıcı korumalı sayfada giriş sayfasına gider", async ({ page }) => {
     await mockBackend(page, newState({ refreshFails: true }));
-    await page.goto("/cart");
-    await expect(page).toHaveURL("/login?next=%2Fcart");
+    await page.goto("/orders");
+    await expect(page).toHaveURL("/login?next=%2Forders");
 });
 
 test("QA: girişli kullanıcı /login?next= açarsa giriş formu döngüye girmez", async ({ page }) => {

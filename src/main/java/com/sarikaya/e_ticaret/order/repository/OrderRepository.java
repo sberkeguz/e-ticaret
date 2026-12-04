@@ -19,22 +19,26 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     boolean existsByUserId(Long userId);
 
+    /** Aynı istek anahtarıyla daha önce açılmış misafir siparişi (tekrar deneme). */
+    Optional<Order> findByGuestRequestKeyHash(String guestRequestKeyHash);
+
     /**
      * Admin sipariş listesi: en yeniler önce, sayfa sayfa. username boş değilse yalnızca o
-     * kullanıcının siparişleri; q ("%metin%", küçük harf) kullanıcı adı, ad, soyad, telefon veya
+     * kullanıcının siparişleri; misafir siparişleri de listelenir (left join). q ("%metin%", küçük harf)
+     * kullanıcı adı, misafir e-postası, ad, soyad, telefon veya
      * ürün adında aranır. Ürünler ve kullanıcı toplu yüklenir (default_batch_fetch_size).
      */
     @Query(value = """
-            select o from Order o join o.user u
+            select o from Order o left join o.user u
             where (:username = '' or u.username = :username)
-              and (lower(u.username) like :q or lower(o.firstName) like :q or lower(o.lastName) like :q
+              and (lower(coalesce(u.username, '')) like :q or lower(coalesce(o.guestEmail, '')) like :q or lower(o.firstName) like :q or lower(o.lastName) like :q
                    or o.phone like :q
                    or exists (select 1 from OrderItem i where i.order = o and lower(i.productName) like :q))
             order by o.createdAt desc, o.id desc""",
             countQuery = """
-            select count(o) from Order o join o.user u
+            select count(o) from Order o left join o.user u
             where (:username = '' or u.username = :username)
-              and (lower(u.username) like :q or lower(o.firstName) like :q or lower(o.lastName) like :q
+              and (lower(coalesce(u.username, '')) like :q or lower(coalesce(o.guestEmail, '')) like :q or lower(o.firstName) like :q or lower(o.lastName) like :q
                    or o.phone like :q
                    or exists (select 1 from OrderItem i where i.order = o and lower(i.productName) like :q))""")
     Page<Order> searchForAdmin(@Param("username") String username, @Param("q") String q, Pageable pageable);

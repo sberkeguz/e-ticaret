@@ -104,7 +104,10 @@ export interface OrderItem {
 
 export interface OrderResponse {
     id: number;
-    username: string;
+    /** Hesaplı siparişte sahibi; misafir siparişinde null (o zaman guestEmail dolu). */
+    username: string | null;
+    /** Misafir siparişinde müşterinin e-postası; hesaplı siparişte null. Eski backend göndermeyebilir. */
+    guestEmail?: string | null;
     firstName: string;
     lastName: string;
     phone: string;
@@ -262,6 +265,13 @@ export interface CheckoutResponse {
     orderId: number | null;
     /** iyzico ödeme formunu açan içerik (result = form). */
     checkoutFormContent: string | null;
+}
+
+/** Misafir ödeme başlatmanın cevabı (POST /api/guest/checkout). trackingToken yalnız burada bir kez gelir. */
+export interface GuestCheckoutResponse {
+    payment: CheckoutResponse;
+    orderId: number;
+    trackingToken: string;
 }
 
 /** Ödeme sonucu sorusunun cevabı. */
