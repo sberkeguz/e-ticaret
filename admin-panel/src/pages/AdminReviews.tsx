@@ -10,6 +10,9 @@ import { CONFLICT_MESSAGE, REJECT_REASON_LABELS, STATUS_BADGES, STATUS_LABELS, f
 import type { ProductResponse } from "../types/api";
 import type { AdminReview, AdminReviewPage, FilterMatchType, RejectReason, ReviewFilterTerm, ReviewStatus } from "../types/reviews";
 import "../reviews.css";
+import { MismatchQueue, TopicManager } from "./AdminReviewAi";
+
+type Tab = "reviews" | "terms" | "mismatch" | "topics";
 
 const STATUS_FILTERS: ReviewStatus[] = ["PUBLISHED", "IN_REVIEW", "REJECTED", "HIDDEN", "DELETED"];
 const REJECT_REASONS = Object.keys(REJECT_REASON_LABELS) as RejectReason[];
@@ -41,8 +44,12 @@ function readQuery(params: URLSearchParams): AdminReviewQuery {
  */
 export default function AdminReviews() {
     const [params, setParams] = useSearchParams();
-    const tab = params.get("tab") === "terms" ? "terms" : "reviews";
-    const selectTab = (next: "reviews" | "terms") => setParams(next === "terms" ? { tab: "terms" } : {}, { replace: true });
+    const rawTab = params.get("tab");
+    const tab: Tab = rawTab === "terms" || rawTab === "mismatch" || rawTab === "topics" ? rawTab : "reviews";
+    const selectTab = (next: Tab) => setParams(next === "reviews" ? {} : { tab: next }, { replace: true });
+    const tabButton = (value: Tab, label: string) => (
+        <button type="button" role="tab" aria-selected={tab === value} className={`button ${tab === value ? "button-primary" : "button-quiet"}`} onClick={() => selectTab(value)}>{label}</button>
+    );
 
     return (
         <>
@@ -54,10 +61,15 @@ export default function AdminReviews() {
                 </div>
             </div>
             <div className="admin-reviews-tabs" role="tablist" aria-label="Yorum yönetimi">
-                <button type="button" role="tab" aria-selected={tab === "reviews"} className={`button ${tab === "reviews" ? "button-primary" : "button-quiet"}`} onClick={() => selectTab("reviews")}>Yorumlar</button>
-                <button type="button" role="tab" aria-selected={tab === "terms"} className={`button ${tab === "terms" ? "button-primary" : "button-quiet"}`} onClick={() => selectTab("terms")}>Yasaklı kelimeler</button>
+                {tabButton("reviews", "Yorumlar")}
+                {tabButton("terms", "Yasaklı kelimeler")}
+                {tabButton("mismatch", "Çelişki kuyruğu")}
+                {tabButton("topics", "Konular")}
             </div>
-            {tab === "reviews" ? <ReviewModeration /> : <FilterTerms />}
+            {tab === "reviews" && <ReviewModeration />}
+            {tab === "terms" && <FilterTerms />}
+            {tab === "mismatch" && <MismatchQueue />}
+            {tab === "topics" && <TopicManager />}
         </>
     );
 }

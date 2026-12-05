@@ -40,7 +40,7 @@
 #              review-ai.summary-requests YOK (yapay zekâ servisinin komut kuyruğu)
 #   topic      payments: write ^commands\.payment\.charge$          read ^$
 #              cargo:    write ^commands\.shipment\.create$         read ^$
-#              reviews:  write ^commands\.review-summary\.generate$ read ^$
+#              reviews:  write ^commands\.(review-summary\.generate|review-analysis\.analyze|review-topics\.discover)$ read ^$
 #              → backend payments/cargo/reviews exchange'lerine payment.* / shipment.* / review.summary.* YAYINLAYAMAZ.
 #              Kabul edilen risk: amq.default yazma izni (tekrar deneme/DLQ için şart) ile backend kendi
 #              backend.*-events kuyruklarına doğrudan mesaj bırakabilir. Bu şifre backend veritabanı şifresiyle
@@ -209,7 +209,7 @@ call PUT "/topic-permissions/$VHOST/$IYZICO_USER" \
 # olsun) kayıt mutlaka vardır. Exchange yoksa burada atlanır: yorum kurulumu düşse de ödeme kurulumu sürer.
 if exists "/exchanges/$VHOST/reviews"; then
   call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
-    '{"exchange":"reviews","write":"^commands\\.review-summary\\.generate$","read":"^$"}'
+    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover)$","read":"^$"}'
 else
   echo "rabbitmq-init-apps: reviews exchange'i yok; backend'in reviews konu iznini init-review-ai-user.sh yazar"
 fi

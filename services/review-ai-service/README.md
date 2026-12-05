@@ -213,3 +213,30 @@ Routing key `review.summary.failed`, `type` `ReviewSummaryFailed`. Şema:
 2. Backend testini çalıştırın: `./mvnw -B test -Dtest=ReviewAiContractFilesTest`.
 3. Kuyruk argümanları (`x-dead-letter-*`, `x-message-ttl`, `x-max-length*`, `x-overflow`) bir kez kurulduktan sonra değiştirilemez: farklı argümanla yeniden
    tanımlama RabbitMQ'da `406` verir ve kurulum betiği durur. Argüman değişikliği ayrı bir geçiş planı ister.
+
+## Analiz sözleşmesi (v1): çelişki + konu
+
+Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.py`, `analyze.py`, `discover.py`,
+`rabbit.py`, `health.py`, `main.py`, `tests/`. Özet tüketicisi (`summarize.py`) ayrı; sahip yazar ve `main.py`'ye ekler.
+Şemalar ve örnekler `contract/analysis/` altında; backend testi `ReviewAnalysisContractFilesTest`.
+
+| Mesaj | Yön | Routing key |
+|---|---|---|
+| `ReviewAnalysisRequested` | backend → servis | `commands.review-analysis.analyze` |
+| `ReviewTopicDiscoveryRequested` | backend → servis | `commands.review-topics.discover` |
+| `ReviewAnalyzed` | servis → backend | `review.analysis.completed` |
+| `ReviewAnalysisFailed` | servis → backend | `review.analysis.failed` |
+| `ReviewTopicsProposed` | servis → backend | `review.topics.proposed` |
+
+- Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
+  özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
+- Modeller `MODEL_DIR` altında: `duygu-berturk-v1`, `celiski-berturk-v3`, `konu-berturk-v2` (eğitim
+  `ai-egitim/kod/`). Eşikler her modelin `sonuc.json` dosyasında. Birime elle kopyalanır; imaja girmez.
+- `inputHash` = `md5(rating || ':' || text)`. Backend yanıtı yalnız yorum o arada değişmediyse uygular.
+- Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda iki model de çelişki
+  derse yıldız ortalamadan çıkar; yalnız biri derse admin kuyruğu. 3 yıldızda yalnız çelişki modeli; derse kuyruk.
+- Konu keşfi: konusuz en az 50 yorum varsa günde bir (04:30) en çok 2000 yorum gönderilir. Servis benzerleri
+  kümeler; en az `minClusterSize` yorumluk her küme için ad + anahtar sözcük önerir. Öneri admin onayına kadar
+  müşteriye görünmez. Küme yoksa yanıt yoktur.
+- Backend tarafı `review-ai.analysis.enabled=true` ile açılır (varsayılan kapalı).
+- Testler: `python -m unittest` (model ve RabbitMQ gerekmez).

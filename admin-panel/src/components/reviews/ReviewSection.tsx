@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { REVIEW_SORTS, TEXTS, parseSort, parseStar, reloadSummary, useLoggedIn, useMyReviewState, useReviewSummary, useRole } from "../../reviews";
+import { REVIEW_SORTS, TEXTS, parseSort, parseStar, parseTopic, reloadSummary, useLoggedIn, useMyReviewState, useReviewSummary, useRole } from "../../reviews";
 import AiSummaryBox from "./AiSummaryBox";
 import ReviewList from "./ReviewList";
 import ReviewSummaryBar from "./ReviewSummaryBar";
+import ReviewTopicChips from "./ReviewTopicChips";
 import ReviewWriteArea from "./ReviewWriteArea";
 import "../../reviews.css";
 
@@ -25,6 +26,7 @@ function ProductReviews({ productId }: { productId: number }) {
     const [params, setParams] = useSearchParams();
     const sort = parseSort(params.get("sort"));
     const star = parseStar(params.get("star"));
+    const topic = parseTopic(params.get("topic"));
     const summary = useReviewSummary(productId);
     const loggedIn = useLoggedIn();
     const admin = useRole() === "ADMIN";
@@ -82,6 +84,7 @@ function ProductReviews({ productId }: { productId: number }) {
 
             {!failed && (
                 <>
+                    <ReviewTopicChips key={listVersion} productId={productId} topic={topic} onTopic={(value) => setParam("topic", value ? String(value) : null)} />
                     <div className="review-toolbar">
                         <label className="review-sort">
                             <span>Sırala</span>
@@ -91,10 +94,11 @@ function ProductReviews({ productId }: { productId: number }) {
                         </label>
                     </div>
                     <ReviewList
-                        key={`${listVersion}-${sort}-${star}`}
+                        key={`${listVersion}-${sort}-${star}-${topic}`}
                         productId={productId}
                         sort={sort}
                         star={star}
+                        topic={topic}
                         hideMine={Boolean(ownReview)}
                         ratingCount={summary.status === "ready" ? summary.data.ratingCount : null}
                         onLoadError={() => setListFailed(true)}

@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis/review-topic-discovery-requested.v1.schema.json",
+  "title": "ReviewTopicDiscoveryRequested v1",
+  "description": "Komut: backend -> review-ai-service. Routing key commands.review-topics.discover, kuyruk review-ai.analysis-requests. Hiçbir açık konuya girmeyen yorumlar.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "type",
+    "version",
+    "occurredAt",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Backend üretir (rastgele UUID).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "ReviewTopicDiscoveryRequested"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "minClusterSize",
+        "existingTopics",
+        "reviews"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "minClusterSize": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "existingTopics": {
+          "description": "Açık konuların adları (öneri bunlarla çakışmaz).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reviews": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "required": [
+              "reviewId",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "reviewId": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "productType": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

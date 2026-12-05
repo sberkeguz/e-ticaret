@@ -39,6 +39,8 @@ export interface ReviewMock {
     nextId: number;
     /** Ürün başına yapay zekâ özeti (summary cevabındaki `aiSummary`; yoksa null). */
     aiSummaries: Record<number, AiSummary | null>;
+    /** Ürün başına konu süzgeci (GET /api/products/{id}/reviews/topics; yoksa boş). */
+    topics: Record<number, { id: number; name: string; count: number }[]>;
 }
 
 export const storeReview = (id: number, overrides: Partial<MockReview> = {}): MockReview => ({
@@ -63,6 +65,7 @@ export function newReviewMock(overrides: Partial<ReviewMock> = {}): ReviewMock {
         filterTerms: [],
         nextId: 500,
         aiSummaries: {},
+        topics: {},
         ...overrides,
     };
 }
@@ -156,6 +159,10 @@ export async function handleReviewRoute(route: Route, mock: ReviewMock, { method
             .sort(sort);
         const items = found.slice(offset, offset + size);
         await json(route, { items: items.map(toStore), nextCursor: offset + size < found.length ? `c${offset + size}` : null });
+        return true;
+    }
+    if ((match = path.match(/^\/api\/products\/(\d+)\/reviews\/topics$/)) && method === "GET") {
+        await json(route, mock.topics[Number(match[1])] ?? []);
         return true;
     }
     if ((match = path.match(/^\/api\/products\/(\d+)\/reviews\/me$/)) && method === "GET") {

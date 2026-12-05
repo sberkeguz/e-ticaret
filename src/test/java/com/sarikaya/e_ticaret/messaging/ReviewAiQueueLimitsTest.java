@@ -59,6 +59,8 @@ class ReviewAiQueueLimitsTest {
         limits(queues, EVENTS + ".retry.1", 5_000, 500, MIB, "drop-head");
         limits(queues, EVENTS + ".retry.2", 30_000, 500, MIB, "drop-head");
         limits(queues, EVENTS + ".retry.3", 120_000, 500, MIB, "drop-head");
+        limits(queues, "review-ai.analysis-requests", 6 * HOUR, 5000, 32 * MIB, "reject-publish");
+        limits(queues, "review-ai.analysis-requests.dlq", HOUR, 100, 8 * MIB, "drop-head");
 
         long bytes = 0;
         int count = 0;
@@ -68,8 +70,8 @@ class ReviewAiQueueLimitsTest {
                 bytes += queue.getValue().get("x-max-length-bytes").asLong();
             }
         }
-        assertEquals(8, count, "sınırı sınanmamış yorum kuyruğu kalmamalı");
-        assertEquals(33 * MIB, bytes);
+        assertEquals(10, count, "sınırı sınanmamış yorum kuyruğu kalmamalı");
+        assertEquals(73 * MIB, bytes);
     }
 
     /** Süresi dolan ya da atılan mesaj son duraktan (DLQ, unrouted) başka yere taşınmaz. */

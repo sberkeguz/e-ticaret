@@ -30,7 +30,7 @@ class ReviewAiEventListenerTest {
     private final ReviewAiEventHandler handler = mock(ReviewAiEventHandler.class);
     private final MessageRetries retries = mock(MessageRetries.class);
     private final ReviewAiEventListener listener =
-            new ReviewAiEventListener(handler, retries, JsonMapper.builder().build());
+            new ReviewAiEventListener(handler, org.mockito.Mockito.mock(ReviewAnalysisHandler.class), retries, JsonMapper.builder().build());
 
     @Test
     void validEventGoesToHandler() {

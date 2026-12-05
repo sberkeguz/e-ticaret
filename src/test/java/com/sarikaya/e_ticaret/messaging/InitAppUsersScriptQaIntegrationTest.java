@@ -308,16 +308,16 @@ class InitAppUsersScriptQaIntegrationTest {
         }
         assertEquals(before, after, "betikler yorum kuyruklarının mesajına dokunmamalı");
 
-        assertEquals(json("^$", "^reviews$", "^review-ai\\.summary-requests$"),
+        assertEquals(json("^$", "^reviews$", "^review-ai\\.(summary|analysis)-requests$"),
                 permissionsOf("review_ai"));
         assertEquals(json("^$", "^(amq\\.default|payments|cargo|reviews)$",
                         "^backend\\.(payment|shipment|review-ai)-events(\\.dlq|\\.retry\\.[1-3])?$"),
                 permissionsOf("backend"));
         String reviewAiTopics = http("GET", "/api/users/review_ai/topic-permissions", null).body();
-        assertTrue(reviewAiTopics.contains("\"exchange\":\"reviews\",\"write\":\"^review\\\\.summary\\\\.(generated|failed)$\",\"read\":\"^$\""),
+        assertTrue(reviewAiTopics.contains("\"exchange\":\"reviews\",\"write\":\"^review\\\\.(summary\\\\.(generated|failed)|analysis\\\\.(completed|failed)|topics\\\\.proposed)$\",\"read\":\"^$\""),
                 reviewAiTopics);
         String backendTopics = http("GET", "/api/users/backend/topic-permissions", null).body();
-        assertTrue(backendTopics.contains("\"exchange\":\"reviews\",\"write\":\"^commands\\\\.review-summary\\\\.generate$\",\"read\":\"^$\""),
+        assertTrue(backendTopics.contains("\"exchange\":\"reviews\",\"write\":\"^commands\\\\.(review-summary\\\\.generate|review-analysis\\\\.analyze|review-topics\\\\.discover)$\",\"read\":\"^$\""),
                 backendTopics);
         try (Connection reviewAi = connect("review_ai", REVIEW_AI_PASSWORD)) {
             assertTrue(reviewAi.isOpen());

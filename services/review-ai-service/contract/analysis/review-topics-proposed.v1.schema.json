@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis/review-topics-proposed.v1.schema.json",
+  "title": "ReviewTopicsProposed v1",
+  "description": "Olay: review-ai-service -> backend. Routing key review.topics.proposed. Öneriler admin onaylayana kadar görünmez.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "type",
+    "version",
+    "occurredAt",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Belirleyici: uuid5(NAMESPACE_URL, komut messageId + \":proposed\").",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "ReviewTopicsProposed"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "proposals"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "proposals": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "keywords",
+              "productTypes",
+              "reviewIds"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[\\p{L}\\p{N}](?:[\\p{L}\\p{N} /&'.,-]{0,58}[\\p{L}\\p{N}.])?$"
+              },
+              "keywords": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[\\p{L}\\p{N}](?:[\\p{L}\\p{N} /&'.,-]{0,58}[\\p{L}\\p{N}.])?$"
+                }
+              },
+              "productTypes": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[\\p{L}\\p{N}](?:[\\p{L}\\p{N} /&'.,-]{0,58}[\\p{L}\\p{N}.])?$"
+                }
+              },
+              "reviewIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5000,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

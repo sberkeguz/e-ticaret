@@ -139,11 +139,22 @@ export async function request<T>(path: string, options: RequestInit = {}, messag
 
 export const fetchSummary = (productId: number) => request<ReviewSummary>(`/api/products/${productId}/reviews/summary`);
 
-export function fetchReviews(productId: number, sort: ReviewSort, star: number | null, cursor: string | null) {
+export function fetchReviews(productId: number, sort: ReviewSort, star: number | null, cursor: string | null, topic: number | null = null) {
     const query = new URLSearchParams({ sort, size: String(REVIEW_PAGE_SIZE) });
     if (star) query.set("star", String(star));
+    if (topic) query.set("topic", String(topic));
     if (cursor) query.set("cursor", cursor);
     return request<ReviewPage>(`/api/products/${productId}/reviews?${query}`);
+}
+
+/** Ürünün yayındaki yorumlarında geçen açık konular ve yorum sayıları (yapay zekâ atar, admin onaylar). */
+export interface ReviewTopicCount { id: number; name: string; count: number }
+export const fetchReviewTopics = (productId: number) => request<ReviewTopicCount[]>(`/api/products/${productId}/reviews/topics`);
+
+/** URL'deki ?topic= değeri: pozitif tam sayı değilse süzgeç yok. */
+export function parseTopic(value: string | null): number | null {
+    const topic = Number(value);
+    return Number.isSafeInteger(topic) && topic >= 1 ? topic : null;
 }
 
 export const fetchMyReviewState = (productId: number) => request<MyReviewState>(`/api/products/${productId}/reviews/me`);

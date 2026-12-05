@@ -23,6 +23,12 @@
 .ai-summary-text { margin: 6px 0 0; color: #3b4460; font-size: 14px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 .ai-summary-more { justify-self: start; margin-top: 4px; }
 
+.review-topics { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.review-topic { border: 1px solid #d5dbe8; background: #fff; color: #2b3350; border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.review-topic:hover { border-color: #8f9bb8; }
+.review-topic[aria-pressed="true"] { background: #2b3350; border-color: #2b3350; color: #fff; }
+.review-topic:focus-visible { outline: 2px solid #4a6cf7; outline-offset: 2px; }
+.review-topic-count { opacity: .7; margin-left: 4px; }
 .review-toolbar { display: flex; justify-content: flex-end; margin: 12px 0; }
 .review-sort { display: inline-flex; align-items: center; gap: 8px; color: #4e5870; font-size: 12px; font-weight: 700; }
 .review-sort .select { width: auto; }
@@ -84,3 +90,11 @@
 
 /* Boşluksuz uzun ad (ör. 60 harf) önizlemede 375 px'i taşırmasın. */
 .review-name-preview, .review-name-preview b { overflow-wrap: anywhere; }
+
+/* Yönetici: yorum yapay zekâsı (çelişki kuyruğu, konu düzeltme) */
+.ai-queue { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.ai-queue-item { border: 1px solid #e3e7ef; border-radius: 10px; padding: 12px 14px; background: #fff; }
+.ai-queue-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ai-topic-editor { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #d5dbe8; }
+.ai-topic-options { display: flex; flex-wrap: wrap; gap: 6px 16px; border: 0; padding: 0; margin: 6px 0 10px; }
+.ai-topic-option { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }

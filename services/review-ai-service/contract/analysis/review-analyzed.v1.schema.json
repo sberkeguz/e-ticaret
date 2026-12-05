@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "analysis/review-analyzed.v1.schema.json",
+  "title": "ReviewAnalyzed v1",
+  "description": "Olay: review-ai-service -> backend. Routing key review.analysis.completed, kuyruk backend.review-ai-events.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "type",
+    "version",
+    "occurredAt",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Belirleyici: uuid5(NAMESPACE_URL, komut messageId + \":completed\").",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "ReviewAnalyzed"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "reviewId",
+        "inputHash",
+        "sentimentPositive",
+        "sentimentMismatch",
+        "mismatchScore",
+        "modelMismatch",
+        "topics",
+        "modelVersion"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reviewId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inputHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "sentimentPositive": {
+          "description": "Duygu v1 olumlu olasılığı; 3 yıldızda null.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sentimentMismatch": {
+          "description": "Duygu v1'e göre çelişki (1-2 yıldız olumlu ya da 4-5 yıldız olumsuz). sentimentPositive null ise false.",
+          "type": "boolean"
+        },
+        "mismatchScore": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "modelMismatch": {
+          "description": "Çelişki modeli eşiği geçti.",
+          "type": "boolean"
+        },
+        "topics": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z0-9-]{1,40}$"
+          }
+        },
+        "modelVersion": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:+-]{1,100}$"
+        }
+      }
+    }
+  }
+}

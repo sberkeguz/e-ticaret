@@ -60,9 +60,18 @@ public class ReviewController {
                            @AuthenticationPrincipal User viewer,
                            @RequestParam(required = false) String sort,
                            @RequestParam(required = false) Integer star,
+                           @RequestParam(required = false) Long topic,
                            @RequestParam(required = false) String cursor,
                            @RequestParam(required = false) Integer size) {
-        return queries.list(productId, isAdmin(viewer), viewer == null ? null : viewer.getId(), sort, star, cursor, size);
+        return queries.list(productId, isAdmin(viewer), viewer == null ? null : viewer.getId(), sort, star, topic,
+                cursor, size);
+    }
+
+    /** Mağaza konu süzgeci: ürünün yorumlarında geçen açık konular ve yorum sayıları. Müşteri konu atayamaz. */
+    @GetMapping("/api/products/{productId}/reviews/topics")
+    public java.util.List<ReviewQueryService.ReviewTopicCount> topics(@PathVariable long productId,
+                                                                      @AuthenticationPrincipal User viewer) {
+        return queries.topics(productId, isAdmin(viewer));
     }
 
     @GetMapping("/api/products/{productId}/reviews/me")

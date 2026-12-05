@@ -140,7 +140,7 @@ class ReviewAiInitIsolationQaIntegrationTest {
         try (HttpClient client = HttpClient.newHttpClient()) {
             body = client.send(get, HttpResponse.BodyHandlers.ofString()).body();
         }
-        assertTrue(body.contains("\"exchange\":\"reviews\",\"write\":\"^commands\\\\.review-summary\\\\.generate$\",\"read\":\"^$\""),
+        assertTrue(body.contains("\"exchange\":\"reviews\",\"write\":\"^commands\\\\.(review-summary\\\\.generate|review-analysis\\\\.analyze|review-topics\\\\.discover)$\",\"read\":\"^$\""),
                 body);
     }
 }

@@ -1,0 +1,25 @@
+{
+  "messageId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+  "type": "ReviewTopicDiscoveryRequested",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30.123Z",
+  "data": {
+    "minClusterSize": 50,
+    "existingTopics": [
+      "Kalite",
+      "Kargo/Teslimat"
+    ],
+    "reviews": [
+      {
+        "reviewId": 42,
+        "productType": "Giyim",
+        "text": "Kumaşı ince."
+      },
+      {
+        "reviewId": 43,
+        "productType": null,
+        "text": "Kitabın baskısı güzel."
+      }
+    ]
+  }
+}

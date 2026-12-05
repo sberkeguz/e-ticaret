@@ -1,0 +1,14 @@
+{
+  "messageId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+  "type": "ReviewAnalysisRequested",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30.123Z",
+  "data": {
+    "reviewId": 42,
+    "productId": 16,
+    "inputHash": "5d41402abc4b2a76b9719d911017c592",
+    "rating": 5,
+    "text": "Kumaşı ince, iki yıkamada soldu.",
+    "expiresAt": "2026-12-05T16:15:30.123Z"
+  }
+}

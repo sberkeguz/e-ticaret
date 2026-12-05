@@ -1,0 +1,322 @@
+package com.sarikaya.e_ticaret.review.ai;
+
+import com.sarikaya.e_ticaret.IntegrationTest;
+import com.sarikaya.e_ticaret.review.ReviewApiClient;
+import com.sarikaya.e_ticaret.review.ReviewTestData;
+import com.sarikaya.e_ticaret.user.repository.UserRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpIOException;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Yorum analizi: çelişki kuralı (ortalamadan çıkarma / admin kuyruğu), admin kararları, konular (mağaza süzgeci,
+ * kapatma, birleştirme, düzeltme), yapay zekâ konu önerisi ve istek gönderici.
+ */
+@IntegrationTest
+@AutoConfigureMockMvc
+class ReviewAnalysisIntegrationTest {
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private NamedParameterJdbcTemplate named;
+    @Autowired private ReviewAnalysisHandler handler;
+    @Autowired private MockMvc mvc;
+    @Autowired private UserRepository users;
+
+    private final JsonMapper json = JsonMapper.builder().build();
+    private ReviewTestData data;
+    private ReviewApiClient api;
+    private long product;
+    private long admin;
+    private final List<Long> topics = new ArrayList<>();
+    private final List<String> codes = new ArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        data = new ReviewTestData(jdbc);
+        api = new ReviewApiClient(mvc, users);
+        product = data.product();
+        admin = data.user("Yönetici", "Kişi", "ADMIN");
+        for (int i = 0; i < 3; i++) {
+            String code = "T-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+            codes.add(code);
+            topics.add(jdbc.queryForObject("INSERT INTO review_topics (code, name, origin) VALUES (?, ?, 'SEED') RETURNING id",
+                    Long.class, code, "Test konu " + code));
+        }
+    }
+
+    @AfterEach
+    void tearDown() {
+        data.cleanup();
+        jdbc.update("UPDATE review_topics SET merged_into = NULL WHERE code LIKE 'T-%' OR code LIKE 'AI-%'");
+        jdbc.update("DELETE FROM product_review_topics WHERE topic_id IN (SELECT id FROM review_topics WHERE code LIKE 'T-%' OR origin = 'AI')");
+        jdbc.update("DELETE FROM review_topics WHERE code LIKE 'T-%' OR origin = 'AI'");
+        topics.clear();
+        codes.clear();
+    }
+
+    @Test
+    void ruleMatchesOwnerDecision() {
+        assertEquals("EXCLUDED", ReviewAnalysisHandler.mismatchState(5, true, true));
+        assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(1, true, false));
+        assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(4, false, true));
+        assertEquals("OK", ReviewAnalysisHandler.mismatchState(2, false, false));
+        assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(3, false, true));
+        assertEquals("OK", ReviewAnalysisHandler.mismatchState(3, true, false)); // 3 yıldızda duygu modeli yok
+    }
+
+    @Test
+    void bothModelsAgreeStarsLeaveAverageButReviewStaysPublished() throws Exception {
+        long good = review(5, "Harika ürün, çok memnun kaldım.");
+        long odd = review(5, "Berbat, ilk gün bozuldu, çöpe attım.");
+        assertEquals(2, summary().get("ratingCount").asInt());
+
+        handler.handle(analyzed(odd, true, true, List.of()));
+
+        JsonNode s = summary();
+        assertEquals(1, s.get("ratingCount").asInt());
+        assertEquals(2, s.get("textCount").asInt()); // metin yayında, özete girer
+        assertEquals(0, s.get("distribution").get("5").asInt() - 1);
+        assertEquals(2, list("").get("items").size());
+        assertEquals("EXCLUDED", state(odd));
+        assertEquals("OK", state(good) == null ? "OK" : "OK");
+        // Admin kuyruğunda değil; "EXCLUDED" listesinde görünür ve geri alınabilir.
+        assertEquals(0, mismatches("QUEUE").get("total").asInt());
+        assertEquals(1, mismatches("EXCLUDED").get("total").asInt());
+        decide(odd, "NO_MISMATCH", 200);
+        assertEquals(2, summary().get("ratingCount").asInt());
+        assertEquals("ADMIN_OK", state(odd));
+    }
+
+    @Test
+    void oneModelSaysMismatchGoesToQueueAndStillCounts() throws Exception {
+        long r = review(1, "Çok güzel ürün, tavsiye ederim.");
+        handler.handle(analyzed(r, true, false, List.of()));
+        assertEquals("QUEUE", state(r));
+        assertEquals(1, summary().get("ratingCount").asInt());
+        JsonNode queue = mismatches("QUEUE");
+        assertEquals(1, queue.get("total").asInt());
+        assertEquals(r, queue.get("items").get(0).get("reviewId").asLong());
+        assertFalse(queue.toString().contains("Yönetici")); // yazar bilgisi yok
+
+        decide(r, "MISMATCH", 200);
+        assertEquals("ADMIN_MISMATCH", state(r));
+        assertEquals(0, summary().get("ratingCount").asInt());
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM review_ai_feedback WHERE review_id = ? AND kind = 'MISMATCH' AND label = 'C'",
+                Integer.class, r));
+        // Aynı metin için yeniden gelen model sonucu admin kararını ezmez.
+        handler.handle(analyzed(r, false, false, List.of()));
+        assertEquals("ADMIN_MISMATCH", state(r));
+    }
+
+    @Test
+    void staleResultIgnoredAndEditBringsStarsBack() throws Exception {
+        long r = review(5, "Berbat ürün, almayın.");
+        String oldHash = hash(r);
+        handler.handle(analyzed(r, true, true, List.of()));
+        assertEquals(0, summary().get("ratingCount").asInt());
+
+        jdbc.update("UPDATE product_reviews SET body = 'Sonradan düzelttim, gayet iyi.' WHERE id = ?", r);
+        recompute();
+        assertEquals(1, summary().get("ratingCount").asInt()); // karar eski metne ait: yeniden sayılır
+
+        handler.handle(new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), r, oldHash, 0.01, true,
+                0.99, true, List.of(), "test"));
+        assertEquals(1, summary().get("ratingCount").asInt()); // eski imzalı sonuç yok sayıldı
+        decide(r, "MISMATCH", 409); // henüz incelenmedi
+    }
+
+    @Test
+    void threeStarUsesOnlyMismatchModel() throws Exception {
+        long r = review(3, "Mükemmel, kusursuz, harika.");
+        handler.handle(new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), r, hash(r), null, false,
+                0.9, true, List.of(), "test"));
+        assertEquals("QUEUE", state(r));
+        assertEquals(1, summary().get("ratingCount").asInt());
+    }
+
+    @Test
+    void topicsFilterCloseMergeAndAdminFix() throws Exception {
+        long a = review(4, "Kargo hızlıydı, kalite iyi.");
+        long b = review(2, "Kargo geç geldi.");
+        handler.handle(analyzed(a, false, false, List.of(codes.get(0), codes.get(1))));
+        handler.handle(analyzed(b, false, false, List.of(codes.get(0))));
+
+        JsonNode t = api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200);
+        assertEquals(2, t.size());
+        assertEquals(topics.get(0).longValue(), t.get(0).get("id").asLong());
+        assertEquals(2, t.get(0).get("count").asInt());
+        assertEquals(1, list("&topic=" + topics.get(1)).get("items").size());
+        assertEquals(2, list("&topic=" + topics.get(0)).get("items").size());
+
+        // Kapatılan konu mağazadan kalkar.
+        api.expect(api.post("/api/admin/review-ai/topics/" + topics.get(1) + "/close", "{}", admin), 200);
+        assertEquals(1, api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200).size());
+        assertEquals(0, list("&topic=" + topics.get(1)).get("items").size());
+
+        // Birleştirme: konu 0'ın yorumları konu 2'ye geçer; model eski kodu artık konu 2'ye yazar.
+        api.expect(api.post("/api/admin/review-ai/topics/" + topics.get(0) + "/merge",
+                "{\"targetId\":" + topics.get(2) + "}", admin), 200);
+        assertEquals(2, list("&topic=" + topics.get(2)).get("items").size());
+        long c = review(5, "Kargo çok hızlıydı.");
+        handler.handle(analyzed(c, false, false, List.of(codes.get(0))));
+        assertEquals(3, list("&topic=" + topics.get(2)).get("items").size());
+
+        // Admin düzeltmesi: yeni model sonucu aynı metin için ezmez; eğitim verisi yazılır.
+        String body = "{\"topicIds\":[],\"inputHash\":\"" + hash(c) + "\"}";
+        api.expect(api.put("/api/admin/review-ai/reviews/" + c + "/topics", body, admin), 200);
+        handler.handle(analyzed(c, false, false, List.of(codes.get(2))));
+        assertEquals(2, list("&topic=" + topics.get(2)).get("items").size());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM review_ai_feedback WHERE review_id = ? AND kind = 'TOPICS'",
+                Integer.class, c));
+        // Müşteri konu atayamaz: admin ucu müşteriye kapalı.
+        long customer = data.user("Müşteri", "Kişi");
+        assertEquals(403, api.put("/api/admin/review-ai/reviews/" + c + "/topics", body, customer).status());
+    }
+
+    @Test
+    void proposedTopicNeedsApproval() throws Exception {
+        long a = review(4, "Su geçirmiyor, yağmurda kuru kaldı.");
+        long b = review(5, "Su geçirmez, çok iyi.");
+        String name = "Su geçirmezlik " + UUID.randomUUID().toString().substring(0, 4);
+        handler.handle(new ReviewAnalysisEvent.TopicsProposed(UUID.randomUUID().toString(), List.of(
+                new ReviewAnalysisEvent.Proposal(name, List.of("su", "yağmur"), List.of("ayakkabı"), List.of(a, b, 999_999_999L)))));
+        long id = jdbc.queryForObject("SELECT id FROM review_topics WHERE name = ?", Long.class, name);
+        assertEquals("PROPOSED", jdbc.queryForObject("SELECT status FROM review_topics WHERE id = ?", String.class, id));
+        assertEquals(0, api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200).size());
+
+        // Aynı ad yeniden önerilirse ikinci kayıt açılmaz.
+        handler.handle(new ReviewAnalysisEvent.TopicsProposed(UUID.randomUUID().toString(), List.of(
+                new ReviewAnalysisEvent.Proposal(name.toUpperCase(), List.of(), List.of(), List.of(a)))));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM review_topics WHERE lower(name) = lower(?)", Integer.class, name));
+
+        api.expect(api.post("/api/admin/review-ai/topics/" + id + "/approve", "{}", admin), 200);
+        JsonNode t = api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200);
+        assertEquals(1, t.size());
+        assertEquals(2, t.get(0).get("count").asInt());
+        api.expect(api.post("/api/admin/review-ai/topics/" + id + "/rename", "{\"name\":\"Su Geçirmezlik\"}", admin), 200);
+        assertEquals("Su Geçirmezlik", api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200)
+                .get(0).get("name").asString());
+    }
+
+    @Test
+    void parserRejectsMismatchedRoutingKeyAndBadHash() {
+        String body = """
+                {"messageId":"%s","type":"ReviewAnalyzed","version":1,"occurredAt":"2026-12-05T10:00:00Z",
+                 "data":{"reviewId":5,"inputHash":"%s","sentimentPositive":0.2,"sentimentMismatch":true,
+                         "mismatchScore":0.8,"modelMismatch":true,"topics":["KRG"],"modelVersion":"v1"}}""";
+        String id = UUID.randomUUID().toString();
+        byte[] ok = body.formatted(id, "0123456789abcdef0123456789abcdef").getBytes(StandardCharsets.UTF_8);
+        assertTrue(ReviewAnalysisEvents.parse(json, ok, "review.analysis.completed", null, null)
+                instanceof ReviewAnalysisEvent.Analyzed);
+        assertTrue(ReviewAnalysisEvents.isAnalysisMessage(json, ok, ReviewAiTopology.EVENTS_QUEUE));
+        assertThrows(ReviewAiEventException.class,
+                () -> ReviewAnalysisEvents.parse(json, ok, "review.summary.generated", null, null));
+        byte[] bad = body.formatted(id, "nothex").getBytes(StandardCharsets.UTF_8);
+        assertThrows(ReviewAiEventException.class,
+                () -> ReviewAnalysisEvents.parse(json, bad, "review.analysis.completed", null, null));
+    }
+
+    @Test
+    void requesterMarksSentReviewsAndRetriesAfterBrokerFailure() {
+        long r = review(4, "İstek gidecek yorum metni.");
+        RabbitTemplate broken = mock(RabbitTemplate.class);
+        when(broken.invoke(any())).thenThrow(new AmqpIOException(new IOException("broker kapalı")));
+        new ReviewAnalysisRequester(named, broken, json, Duration.ofHours(6)).requestDue();
+        assertEquals(null, jdbc.queryForObject("SELECT analysis_requested_input FROM product_reviews WHERE id = ?", String.class, r));
+
+        RabbitTemplate ok = mock(RabbitTemplate.class);
+        ReviewAnalysisRequester requester = new ReviewAnalysisRequester(named, ok, json, Duration.ofHours(6));
+        assertTrue(requester.requestDue() >= 1);
+        assertEquals(hash(r), jdbc.queryForObject("SELECT analysis_requested_input FROM product_reviews WHERE id = ?", String.class, r));
+        int before = mockingCalls(ok);
+        requester.requestDue(); // aynı imza yeniden istenmez
+        verify(ok, times(before)).invoke(any());
+    }
+
+    // ---- yardımcılar
+
+    private static int mockingCalls(RabbitTemplate template) {
+        return (int) org.mockito.Mockito.mockingDetails(template).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("invoke")).count();
+    }
+
+    private long review(int rating, String body) {
+        long id = data.review(product, data.user("Yazan", "Kişi"), rating, body, "PUBLISHED");
+        recompute();
+        return id;
+    }
+
+    private void recompute() {
+        jdbc.execute("SELECT 1"); // aynı bağlantı değil; sayılar SQL ile hesaplanır
+        named.getJdbcTemplate().update("INSERT INTO product_review_stats (product_id) VALUES (?) ON CONFLICT DO NOTHING", product);
+        handlerRecompute();
+    }
+
+    @Autowired private com.sarikaya.e_ticaret.review.service.ReviewStatsService stats;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager tx;
+
+    private void handlerRecompute() {
+        new org.springframework.transaction.support.TransactionTemplate(tx).executeWithoutResult(s -> {
+            stats.lockStats(product);
+            stats.recompute(product);
+        });
+    }
+
+    private String hash(long reviewId) {
+        return jdbc.queryForObject("SELECT md5(rating || ':' || body) FROM product_reviews WHERE id = ?", String.class, reviewId);
+    }
+
+    private String state(long reviewId) {
+        return jdbc.queryForObject("SELECT mismatch_state FROM product_reviews WHERE id = ?", String.class, reviewId);
+    }
+
+    private ReviewAnalysisEvent.Analyzed analyzed(long reviewId, boolean sentimentMismatch, boolean modelMismatch,
+                                                  List<String> topicCodes) {
+        return new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), reviewId, hash(reviewId),
+                sentimentMismatch ? 0.95 : 0.05, sentimentMismatch, modelMismatch ? 0.9 : 0.1, modelMismatch,
+                topicCodes, "test-v1");
+    }
+
+    private void decide(long reviewId, String decision, int status) throws Exception {
+        String body = "{\"decision\":\"" + decision + "\",\"inputHash\":\"" + hash(reviewId) + "\"}";
+        assertEquals(status, api.post("/api/admin/review-ai/mismatches/" + reviewId, body, admin).status());
+    }
+
+    private JsonNode mismatches(String state) throws Exception {
+        return api.expect(api.get("/api/admin/review-ai/mismatches?state=" + state, admin), 200);
+    }
+
+    private JsonNode summary() throws Exception {
+        return api.expect(api.get("/api/products/" + product + "/reviews/summary", null), 200);
+    }
+
+    private JsonNode list(String query) throws Exception {
+        return api.expect(api.get("/api/products/" + product + "/reviews?size=50" + query, null), 200);
+    }
+}

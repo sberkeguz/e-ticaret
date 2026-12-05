@@ -27,6 +27,20 @@ public final class ReviewAiTopology {
     public static final String GENERATED_TYPE = "ReviewSummaryGenerated";
     public static final String FAILED_TYPE = "ReviewSummaryFailed";
 
+    /** Yorum analizi (çelişki + konu) komutu ve konu keşfi komutu (backend → review-ai-service). */
+    public static final String ANALYSIS_REQUEST_ROUTING_KEY = "commands.review-analysis.analyze";
+    public static final String TOPIC_DISCOVERY_ROUTING_KEY = "commands.review-topics.discover";
+    public static final String ANALYSIS_REQUESTED_TYPE = "ReviewAnalysisRequested";
+    public static final String TOPIC_DISCOVERY_REQUESTED_TYPE = "ReviewTopicDiscoveryRequested";
+
+    /** Analiz olayları da backend.review-ai-events'e gelir ("review.analysis.#", "review.topics.#"). */
+    public static final String ANALYZED_ROUTING_KEY = "review.analysis.completed";
+    public static final String ANALYSIS_FAILED_ROUTING_KEY = "review.analysis.failed";
+    public static final String TOPICS_PROPOSED_ROUTING_KEY = "review.topics.proposed";
+    public static final String ANALYZED_TYPE = "ReviewAnalyzed";
+    public static final String ANALYSIS_FAILED_TYPE = "ReviewAnalysisFailed";
+    public static final String TOPICS_PROPOSED_TYPE = "ReviewTopicsProposed";
+
     private ReviewAiTopology() {
     }
 }

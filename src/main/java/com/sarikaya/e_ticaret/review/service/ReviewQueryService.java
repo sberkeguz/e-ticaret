@@ -80,6 +80,13 @@ public class ReviewQueryService {
     @Transactional(readOnly = true)
     public ReviewPage list(long productId, boolean admin, Long viewerId, String sortParam, Integer star,
                            String cursorParam, Integer sizeParam) {
+        return list(productId, admin, viewerId, sortParam, star, null, cursorParam, sizeParam);
+    }
+
+    /** @param topic yalnızca bu konudaki yorumlar (açık konu id'si) ya da null. Kapalı/önerilen konu boş liste verir. */
+    @Transactional(readOnly = true)
+    public ReviewPage list(long productId, boolean admin, Long viewerId, String sortParam, Integer star, Long topic,
+                           String cursorParam, Integer sizeParam) {
         products.requireVisible(productId, admin);
         ReviewSort sort = ReviewSort.parse(sortParam);
         if (star != null && (star < 1 || star > 5)) {
@@ -106,6 +113,13 @@ public class ReviewQueryService {
         if (star != null) {
             sql.append(" AND r.rating = :star");
             params.addValue("star", star);
+        }
+        if (topic != null) {
+            sql.append("""
+                     AND EXISTS (SELECT 1 FROM product_review_topics pt
+                                   JOIN review_topics t ON t.id = pt.topic_id
+                                  WHERE pt.review_id = r.id AND pt.topic_id = :topic AND t.status = 'ACTIVE')""");
+            params.addValue("topic", topic);
         }
         if (cursor != null) {
             sql.append(" AND ").append(sort.after());
@@ -140,6 +154,24 @@ public class ReviewQueryService {
             next = new ReviewCursor(sort, key, last.createdAt, last.id).encode();
         }
         return new ReviewPage(items, next);
+    }
+
+    /** Ürünün yayındaki metinli yorumlarında geçen açık konular, çoktan aza (mağaza süzgeci). */
+    @Transactional(readOnly = true)
+    public List<ReviewTopicCount> topics(long productId, boolean admin) {
+        products.requireVisible(productId, admin);
+        return jdbc.query("""
+                SELECT t.id, t.name, count(*) AS review_count
+                  FROM product_review_topics pt
+                  JOIN review_topics t ON t.id = pt.topic_id AND t.status = 'ACTIVE'
+                  JOIN product_reviews r ON r.id = pt.review_id
+                 WHERE r.product_id = :productId AND r.status = 'PUBLISHED' AND r.body IS NOT NULL
+                 GROUP BY t.id, t.name
+                 ORDER BY review_count DESC, t.name""", new MapSqlParameterSource("productId", productId),
+                (rs, i) -> new ReviewTopicCount(rs.getLong("id"), rs.getString("name"), rs.getInt("review_count")));
+    }
+
+    public record ReviewTopicCount(long id, String name, int count) {
     }
 
     private record Row(long id, long userId, int rating, String body, String displayName, Instant createdAt,

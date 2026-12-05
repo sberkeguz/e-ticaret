@@ -29,7 +29,7 @@ class ReviewAiFixesQaTest {
     void blankMessageIdSurvivesATransientFailure() {
         ReviewAiEventHandler handler = mock(ReviewAiEventHandler.class);
         doThrow(new DataAccessResourceFailureException("db")).doNothing().when(handler).handle(any());
-        ReviewAiEventListener listener = new ReviewAiEventListener(handler,
+        ReviewAiEventListener listener = new ReviewAiEventListener(handler, org.mockito.Mockito.mock(ReviewAnalysisHandler.class),
                 new MessageRetries(mock(RabbitTemplate.class)), JsonMapper.builder().build());
         MessageProperties properties = new MessageProperties();
         properties.setMessageId("");
@@ -49,7 +49,7 @@ class ReviewAiFixesQaTest {
         doThrow(new OutOfMemoryError("deneme")).when(handler).handle(any());
         MessageProperties properties = new MessageProperties();
         properties.setReceivedRoutingKey(ReviewAiTopology.GENERATED_ROUTING_KEY);
-        assertThrows(OutOfMemoryError.class, () -> new ReviewAiEventListener(handler,
+        assertThrows(OutOfMemoryError.class, () -> new ReviewAiEventListener(handler, org.mockito.Mockito.mock(ReviewAnalysisHandler.class),
                 new MessageRetries(mock(RabbitTemplate.class)), JsonMapper.builder().build()).onMessage(
                 new Message(ReviewAiEventsTest.generated(n -> { }).getBytes(StandardCharsets.UTF_8), properties)));
     }

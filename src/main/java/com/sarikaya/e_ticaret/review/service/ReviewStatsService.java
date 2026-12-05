@@ -23,6 +23,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ReviewStatsService {
 
+    /**
+     * Yorumun puanı ortalamaya ve yıldız dağılımına girer mi. Girmez yalnızca: çelişki kararı "EXCLUDED" (iki model
+     * de çelişki dedi) ya da "ADMIN_MISMATCH" VE karar yorumun şu anki (puan, metin) çiftine ait. Yorum düzenlenince
+     * karar eskir ve yorum yeniden sayılır. Metinsiz yorumda imza NULL olur; coalesce ile "sayılır".
+     * Yorum yayında kalır, metni özete ve metin sayısına girer; yalnız yıldızı sayılmaz.
+     */
+    public static final String COUNTED_SQL = """
+            NOT coalesce(mismatch_state IN ('EXCLUDED', 'ADMIN_MISMATCH')
+                         AND analysis_input = md5(rating || ':' || body), false)""";
+
     // Yayındaki metinli yorumların (id, puan, metin) özeti; değişirse content_version bir artar.
     // Boş küme md5('') olur, tablodaki varsayılanla aynı.
     private static final String RECOMPUTE_SQL = """
@@ -41,19 +51,20 @@ public class ReviewStatsService {
                                                 ELSE coalesce(s.content_pending_since, now()) END,
                    content_fingerprint = a.fingerprint,
                    updated_at = now()
-              FROM (SELECT count(*) AS rating_count,
-                           coalesce(sum(rating), 0) AS rating_sum,
+              FROM (SELECT count(*) FILTER (WHERE counted) AS rating_count,
+                           coalesce(sum(rating) FILTER (WHERE counted), 0) AS rating_sum,
                            count(body) AS text_count,
-                           count(*) FILTER (WHERE rating = 1) AS count_1,
-                           count(*) FILTER (WHERE rating = 2) AS count_2,
-                           count(*) FILTER (WHERE rating = 3) AS count_3,
-                           count(*) FILTER (WHERE rating = 4) AS count_4,
-                           count(*) FILTER (WHERE rating = 5) AS count_5,
+                           count(*) FILTER (WHERE counted AND rating = 1) AS count_1,
+                           count(*) FILTER (WHERE counted AND rating = 2) AS count_2,
+                           count(*) FILTER (WHERE counted AND rating = 3) AS count_3,
+                           count(*) FILTER (WHERE counted AND rating = 4) AS count_4,
+                           count(*) FILTER (WHERE counted AND rating = 5) AS count_5,
                            md5(coalesce(string_agg(id || ':' || rating || ':' || md5(body), ',' ORDER BY id)
                                         FILTER (WHERE body IS NOT NULL), '')) AS fingerprint
-                      FROM product_reviews
-                     WHERE product_id = ? AND status = 'PUBLISHED') a
-             WHERE s.product_id = ?""";
+                      FROM (SELECT id, rating, body, %s AS counted
+                              FROM product_reviews
+                             WHERE product_id = ? AND status = 'PUBLISHED') r) a
+             WHERE s.product_id = ?""".formatted(COUNTED_SQL);
 
     private final JdbcTemplate jdbc;
 

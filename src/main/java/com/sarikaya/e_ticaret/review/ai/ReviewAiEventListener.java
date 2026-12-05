@@ -30,11 +30,14 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class ReviewAiEventListener {
     private final ReviewAiEventHandler handler;
+    private final ReviewAnalysisHandler analysisHandler;
     private final MessageRetries retries;
     private final ObjectMapper json;
 
-    public ReviewAiEventListener(ReviewAiEventHandler handler, MessageRetries retries, ObjectMapper json) {
+    public ReviewAiEventListener(ReviewAiEventHandler handler, ReviewAnalysisHandler analysisHandler,
+                                 MessageRetries retries, ObjectMapper json) {
         this.handler = handler;
+        this.analysisHandler = analysisHandler;
         this.retries = retries;
         this.json = json;
     }
@@ -43,6 +46,12 @@ public class ReviewAiEventListener {
     public void onMessage(Message message) {
         MessageProperties properties = message.getMessageProperties();
         try {
+            // Analiz olayları (review.analysis.*, review.topics.*) aynı kuyruğa gelir; kendi okuyucusu ve işleyicisi.
+            if (ReviewAnalysisEvents.isAnalysisMessage(json, message.getBody(), properties.getReceivedRoutingKey())) {
+                analysisHandler.handle(ReviewAnalysisEvents.parse(json, message.getBody(),
+                        properties.getReceivedRoutingKey(), properties.getType(), properties.getMessageId()));
+                return;
+            }
             ReviewAiEvent event = ReviewAiEvents.parse(json, message.getBody(), properties.getReceivedRoutingKey(),
                     properties.getType(), properties.getMessageId());
             handler.handle(event);

@@ -99,7 +99,8 @@ public class SecurityConfig {
                         // Test ürünlerini yine yalnız ADMIN görür (UserProductController.isAdmin, girişsizde false).
                         .requestMatchers(HttpMethod.GET, "/api/products", "/api/products/search", "/api/products/{id}").permitAll()
                         // Ürün yorumlarının özeti ve listesi misafire açık (yalnızca okuma; yazma uçları girişli)
-                        .requestMatchers(HttpMethod.GET, "/api/products/*/reviews", "/api/products/*/reviews/summary").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/products/*/reviews", "/api/products/*/reviews/summary",
+                                "/api/products/*/reviews/topics").permitAll()
                         // Misafir alışverişi: girişsiz ödeme; sipariş gizli takip anahtarıyla açılır
                         // (GuestCheckoutController). Kötüye kullanım sınırı GuestCheckoutGuard'da.
                         .requestMatchers("/api/guest/**").permitAll()

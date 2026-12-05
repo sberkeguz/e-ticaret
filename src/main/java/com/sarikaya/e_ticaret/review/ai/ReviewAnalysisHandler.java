@@ -1,0 +1,157 @@
+package com.sarikaya.e_ticaret.review.ai;
+
+import com.sarikaya.e_ticaret.review.service.ReviewStatsService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Analiz olaylarını uygular.
+ * <p>
+ * Çelişki kararı (sahibin kuralı):
+ * <ul>
+ *   <li>1-2 ve 4-5 yıldız: iki model de çelişki derse EXCLUDED (yıldız ortalamaya girmez, yorum yayında kalır,
+ *       müşteri not görmez); yalnız biri derse QUEUE (admin kontrol eder, karar verene kadar sayılır); hiçbiri
+ *       demezse OK.</li>
+ *   <li>3 yıldız: yalnız çelişki modeli. Çelişki → QUEUE, değilse OK.</li>
+ * </ul>
+ * Sonuç yalnız yorumun şu anki (puan, metin) imzasına aitse uygulanır; yorum değiştiyse olay yok sayılır (yeni
+ * analiz zaten istenir). Admin bu imza için karar verdiyse (ADMIN_OK / ADMIN_MISMATCH) çelişki durumu ezilmez.
+ * Kilit sırası her yerdeki gibi: ürün sayı satırı → yorum.
+ */
+@Component
+public class ReviewAnalysisHandler {
+    private static final Logger log = LoggerFactory.getLogger(ReviewAnalysisHandler.class);
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final ReviewStatsService stats;
+
+    public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats) {
+        this.jdbc = jdbc;
+        this.stats = stats;
+    }
+
+    @Transactional
+    public void handle(ReviewAnalysisEvent event) {
+        switch (event) {
+            case ReviewAnalysisEvent.Analyzed analyzed -> analyzed(analyzed);
+            case ReviewAnalysisEvent.Failed failed ->
+                    log.warn("Yorum {} analiz edilemedi ({}); istek süresi dolunca yeniden gönderilir",
+                            failed.reviewId(), failed.reason());
+            case ReviewAnalysisEvent.TopicsProposed proposed -> proposed(proposed);
+        }
+    }
+
+    /** Durum kuralı; test edilebilsin diye ayrı. */
+    public static String mismatchState(int rating, boolean sentimentMismatch, boolean modelMismatch) {
+        if (rating == 3) {
+            return modelMismatch ? "QUEUE" : "OK";
+        }
+        if (sentimentMismatch && modelMismatch) {
+            return "EXCLUDED";
+        }
+        return sentimentMismatch || modelMismatch ? "QUEUE" : "OK";
+    }
+
+    private void analyzed(ReviewAnalysisEvent.Analyzed e) {
+        MapSqlParameterSource p = new MapSqlParameterSource("id", e.reviewId());
+        List<Long> product = jdbc.queryForList("SELECT product_id FROM product_reviews WHERE id = :id", p, Long.class);
+        if (product.isEmpty()) {
+            throw ReviewAiEventException.deadLetter("Analiz olayındaki yorum yok");
+        }
+        long productId = product.getFirst();
+        stats.lockStats(productId);
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT rating, md5(rating || ':' || body) AS current_input, analysis_input, mismatch_state,
+                       topics_fixed_input
+                  FROM product_reviews WHERE id = :id FOR UPDATE""", p);
+        Map<String, Object> r = rows.getFirst();
+        if (!e.inputHash().equals(r.get("current_input"))) {
+            log.info("Yorum {} analiz sonucu eski metne ait; yok sayıldı", e.reviewId());
+            return;
+        }
+        int rating = ((Number) r.get("rating")).intValue();
+        boolean adminDecided = e.inputHash().equals(r.get("analysis_input"))
+                && String.valueOf(r.get("mismatch_state")).startsWith("ADMIN_");
+        String state = adminDecided ? (String) r.get("mismatch_state")
+                : mismatchState(rating, e.sentimentMismatch(), e.modelMismatch());
+        jdbc.update("""
+                UPDATE product_reviews
+                   SET analysis_input = :input, analyzed_at = now(), analysis_model = :model,
+                       mismatch_state = :state, mismatch_score = :score, sentiment_positive = :sentiment
+                 WHERE id = :id""", p.addValue("input", e.inputHash()).addValue("model", e.modelVersion())
+                .addValue("state", state).addValue("score", e.mismatchScore())
+                .addValue("sentiment", e.sentimentPositive()));
+        if (!e.inputHash().equals(r.get("topics_fixed_input"))) {
+            // Model konuları ve eski metne ait admin düzeltmeleri yenilenir; onaylanmış yapay zekâ konularının
+            // (keşif) bağları korunur.
+            jdbc.update("""
+                    DELETE FROM product_review_topics
+                     WHERE review_id = :id
+                       AND (source = 'ADMIN' OR topic_id IN (SELECT id FROM review_topics WHERE origin = 'SEED'))""", p);
+            if (!e.topics().isEmpty()) {
+                // Birleştirilmiş konunun kodu, birleştirildiği açık konuya gider; kapalı ya da bilinmeyen kod atlanır.
+                jdbc.update("""
+                        INSERT INTO product_review_topics (review_id, topic_id, source)
+                        SELECT DISTINCT :id, coalesce(m.id, t.id), 'AI'
+                          FROM review_topics t
+                          LEFT JOIN review_topics m ON m.id = t.merged_into AND m.status = 'ACTIVE'
+                         WHERE t.code IN (:codes)
+                           AND (t.status = 'ACTIVE' OR m.id IS NOT NULL)
+                        ON CONFLICT DO NOTHING""", p.addValue("codes", e.topics()));
+            }
+        }
+        stats.recompute(productId);
+    }
+
+    private void proposed(ReviewAnalysisEvent.TopicsProposed e) {
+        int created = 0;
+        for (ReviewAnalysisEvent.Proposal proposal : e.proposals()) {
+            MapSqlParameterSource p = new MapSqlParameterSource("name", proposal.name());
+            Boolean exists = jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM review_topics
+                                    WHERE lower(name) = lower(:name) AND status IN ('PROPOSED', 'ACTIVE'))""",
+                    p, Boolean.class);
+            if (Boolean.TRUE.equals(exists)) {
+                continue;
+            }
+            String code = "AI-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+            Long topicId = jdbc.queryForObject("""
+                    INSERT INTO review_topics (code, name, status, origin, product_types, keywords, proposed_count)
+                    VALUES (:code, :name, 'PROPOSED', 'AI', :types, :keywords, :count)
+                    RETURNING id""", p.addValue("code", code)
+                    .addValue("types", joined(proposal.productTypes()))
+                    .addValue("keywords", joined(proposal.keywords()))
+                    .addValue("count", proposal.reviewIds().size()), Long.class);
+            jdbc.update("""
+                    INSERT INTO product_review_topics (review_id, topic_id, source)
+                    SELECT r.id, :topicId, 'AI' FROM product_reviews r WHERE r.id IN (:ids)
+                    ON CONFLICT DO NOTHING""", new MapSqlParameterSource("topicId", topicId)
+                    .addValue("ids", proposal.reviewIds()));
+            created++;
+        }
+        log.info("Yapay zekâ {} yeni konu önerdi ({} öneri geldi)", created, e.proposals().size());
+    }
+
+    /** Virgülle birleştirir; sütun sınırına (400) sığmayan sondaki öğeler atılır. Boşsa null. */
+    static String joined(List<String> items) {
+        StringBuilder out = new StringBuilder();
+        for (String item : items) {
+            if (out.length() + item.length() + 2 > 400) {
+                break;
+            }
+            if (!out.isEmpty()) {
+                out.append(", ");
+            }
+            out.append(item);
+        }
+        return out.isEmpty() ? null : out.toString();
+    }
+}

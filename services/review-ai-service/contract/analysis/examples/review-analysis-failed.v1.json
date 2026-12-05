@@ -1,0 +1,11 @@
+{
+  "messageId": "56fedcf6-8152-52e0-93bb-a20da2c55827",
+  "type": "ReviewAnalysisFailed",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30.123Z",
+  "data": {
+    "reviewId": 42,
+    "inputHash": "5d41402abc4b2a76b9719d911017c592",
+    "reason": "model_error"
+  }
+}

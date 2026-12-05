@@ -1,0 +1,26 @@
+{
+  "messageId": "f1465a13-4de8-5021-852f-8a8bfd5b006c",
+  "type": "ReviewTopicsProposed",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30.123Z",
+  "data": {
+    "proposals": [
+      {
+        "name": "Kumaş",
+        "keywords": [
+          "kumaş",
+          "ince",
+          "yumuşak"
+        ],
+        "productTypes": [
+          "Giyim"
+        ],
+        "reviewIds": [
+          42,
+          57,
+          61
+        ]
+      }
+    ]
+  }
+}

@@ -186,7 +186,7 @@ class ReviewAiEventsQaTest {
     }
 
     private static ReviewAiEventListener listener(ReviewAiEventHandler handler) {
-        return new ReviewAiEventListener(handler, new MessageRetries(mock(RabbitTemplate.class)), JSON);
+        return new ReviewAiEventListener(handler, org.mockito.Mockito.mock(ReviewAnalysisHandler.class), new MessageRetries(mock(RabbitTemplate.class)), JSON);
     }
 
     private static Message validMessage() {

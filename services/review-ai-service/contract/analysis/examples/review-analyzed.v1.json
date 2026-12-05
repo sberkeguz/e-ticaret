@@ -1,0 +1,19 @@
+{
+  "messageId": "0156e9dc-1499-5084-9eeb-5c57999a2a65",
+  "type": "ReviewAnalyzed",
+  "version": 1,
+  "occurredAt": "2026-12-05T10:15:30.123Z",
+  "data": {
+    "reviewId": 42,
+    "inputHash": "5d41402abc4b2a76b9719d911017c592",
+    "sentimentPositive": 0.0159,
+    "sentimentMismatch": true,
+    "mismatchScore": 0.9736,
+    "modelMismatch": true,
+    "topics": [
+      "KAL",
+      "DAY"
+    ],
+    "modelVersion": "duygu-v1+celiski-v1+konu-v1"
+  }
+}
