@@ -230,13 +230,20 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
-- Modeller `MODEL_DIR` altında: `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v4` ve
-  `celiski-berturk-v5` (ikisinin ortalaması `mismatchScore`), `konu-berturk-v3` (eğitim `ai-egitim/kod/`). Birime
-  elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v3/sonuc.json`'da; kuyruk eşikleri `app/analyze.py`'de:
-  `mismatchScore ≥ 0.75` → `modelMismatch`, metnin yıldıza ters olasılığı (1-2 yıldızda olumlu, 4-5'te olumsuz)
-  `≥ 0.70` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü") ters sayılmaz. Eşikler sabit ölçüm
-  bölümünün valid kısmında seçildi (`ai-egitim/kod/gece/izgara.py`); v4+v5 ortalaması kararı test'e bakılarak verildi. `sentimentPositive` yalnız "olumlu" sınıfının
-  olasılığıdır; karışık yorumda düşük çıkabilir.
+- Modeller `MODEL_DIR` altında: `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
+  (`mismatchScore`), `konu-berturk-v5c` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme")
+  (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v5c/sonuc.json`'da;
+  kuyruk eşikleri `app/analyze.py`'de: `mismatchScore ≥ 0.65` → `modelMismatch`, metnin yıldıza ters olasılığı
+  (1-2 yıldızda olumlu, 4-5'te olumsuz) `≥ 0.35` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü")
+  ters sayılmaz. Beklenen sonuç (yarı-yarı bölme, görülmeyen yarı, 200 tekrar, `ai-egitim/kod/gece2/esik_cv.py`):
+  kuyruk ~%8, yakalama ortalama %93 (en kötü %10'luk dilimde %89). Eşikler valid+test (4000 yorum, 128 çelişki)
+  üzerinde yakalama ≥ %95 olan en küçük kuyruk olarak seçildi (`esik_son.py`; aynı kümede %95.3, iyimser).
+  Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da (2 iş parçacığı) yorum başına ~110 ms, bellek ~1.7 GB. `sentimentPositive` yalnız
+  "olumlu" sınıfının olasılığıdır; karışık yorumda düşük çıkabilir.
+- Model değişince eski yorumlar bir kez yeniden incelenir: migration `analysis_rerun_since` işaretini koyar (V33),
+  backend işaretli yorumları yeniden ister, işaret yalnız `review-ai.analysis.expected-model`
+  (`REVIEW_AI_EXPECTED_MODEL`, bu servisin `VERSION`'ı) sonucu gelince kalkar. Dağıtım sırası: önce modeller
+  ve bu servis, sonra backend. Eski sürüm yanıt verirse istek 6 saatte bir yinelenir. Admin kararları korunur.
 - `inputHash` = `md5(rating || ':' || text)`. Backend yanıtı yalnız yorum o arada değişmediyse uygular.
 - Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda modellerden biri ya da
   ikisi çelişki derse admin kuyruğu; otomatik çıkarma yok (sahip kararı 2026-12-05). 3 yıldızda yalnız çelişki

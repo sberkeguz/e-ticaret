@@ -3,6 +3,7 @@ package com.sarikaya.e_ticaret.review.ai;
 import com.sarikaya.e_ticaret.review.service.ReviewStatsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -33,10 +34,14 @@ public class ReviewAnalysisHandler {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ReviewStatsService stats;
+    /** Yeniden inceleme işaretini kaldıran model sürümü (review-ai-service VERSION). Boşsa her sonuç kaldırır. */
+    private final String expectedModel;
 
-    public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats) {
+    public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats,
+                                 @Value("${review-ai.analysis.expected-model:}") String expectedModel) {
         this.jdbc = jdbc;
         this.stats = stats;
+        this.expectedModel = expectedModel.strip();
     }
 
     @Transactional
@@ -83,8 +88,10 @@ public class ReviewAnalysisHandler {
         jdbc.update("""
                 UPDATE product_reviews
                    SET analysis_input = :input, analyzed_at = now(), analysis_model = :model,
+                       analysis_rerun_since = CASE WHEN :expected = '' OR :model = :expected THEN NULL
+                                                   ELSE analysis_rerun_since END,
                        mismatch_state = :state, mismatch_score = :score, sentiment_positive = :sentiment
-                 WHERE id = :id""", p.addValue("input", e.inputHash()).addValue("model", e.modelVersion())
+                 WHERE id = :id""", p.addValue("input", e.inputHash()).addValue("model", e.modelVersion()).addValue("expected", expectedModel)
                 .addValue("state", state).addValue("score", e.mismatchScore())
                 .addValue("sentiment", e.sentimentPositive()));
         if (!e.inputHash().equals(r.get("topics_fixed_input"))) {

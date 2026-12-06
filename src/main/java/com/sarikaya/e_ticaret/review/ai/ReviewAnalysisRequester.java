@@ -25,6 +25,10 @@ import java.util.UUID;
  *   <li>Yayındaki metinli bir yorumun şu anki imzası (md5(puan:metin)) analiz edilenden farklıysa ve bu imza henüz
  *       istenmediyse (ya da istenip {@code timeout} içinde yanıt gelmediyse) istek gider. Yorum yazılınca,
  *       düzenlenince ya da gizlenip geri açılınca kendiliğinden yakalanır; yorum koduna kanca gerekmez.</li>
+ *   <li>Yeniden inceleme işareti ({@code analysis_rerun_since}, yeni model gelince migration koyar) olan yorum, metni
+ *       değişmemiş olsa da gönderilir: son istek işaretten önceyse hemen, değilse {@code timeout} sonra. Handler
+ *       işareti yalnız beklenen model sürümünün sonucunda kaldırır; eski sürüm yanıtlarsa istek yalnız zaman aşımıyla
+ *       yinelenir, döngü olmaz.</li>
  *   <li>Yayın başarısızsa (broker kapalı, kuyruk dolu) işaret yazılmaz, tur durur, sonraki tur yeniden dener.
  *       İşaretten önce çökme isteği bir kez daha gönderir; zararsızdır (yanıt imzayla eşleşir).</li>
  * </ul>
@@ -42,9 +46,10 @@ public class ReviewAnalysisRequester {
             SELECT id, product_id, rating, body, md5(rating || ':' || body) AS input
               FROM product_reviews
              WHERE status = 'PUBLISHED' AND body IS NOT NULL
-               AND analysis_input IS DISTINCT FROM md5(rating || ':' || body)
+               AND (analysis_input IS DISTINCT FROM md5(rating || ':' || body) OR analysis_rerun_since IS NOT NULL)
                AND (analysis_requested_input IS DISTINCT FROM md5(rating || ':' || body)
-                    OR analysis_requested_at <= now() - make_interval(secs => :timeout))
+                    OR analysis_requested_at <= now() - make_interval(secs => :timeout)
+                    OR analysis_requested_at < analysis_rerun_since)
              ORDER BY id
              LIMIT :batch""";
 

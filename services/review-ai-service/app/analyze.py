@@ -4,12 +4,15 @@ Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
   duygu-berturk-v2b   3 sınıf (0 olumsuz, 1 olumlu, 2 karışık); softmax[1] = olumlu olasılığı.
                       Yıldıza ters olasılık (1-2 yıldız: olumlu, 4-5: olumsuz) SENTIMENT_THRESHOLD ile karşılaştırılır;
                       karışık yorum ("güzel ama kamerası kötü") ters sayılmaz.
-  celiski-berturk-v4  2 sınıf, girdi çifti ("{y} yıldız", metin). İki çelişki modelinin P(çelişki)
-  celiski-berturk-v5  ortalaması mismatchScore'dur; MISMATCH_THRESHOLD ile karşılaştırılır.
-  konu-berturk-v3     çok etiketli; sıra ve konu başına eşik sonuc.json "konular" / "esik"
-Eşikler kuyruk ölçümüyle seçildi (ai-egitim/kod/gece/izgara.py; eşikler valid'de seçildi; iki çelişki modelinin
-ortalamasını kullanma kararı test kümesine bakılarak verildi, test sonuçları bu yüzden biraz iyimser):
-yorum çelişki ≥ 0.75 VEYA duygu ters ≥ 0.70 ise kuyruğa düşer (kural backend'de: ikisinden biri).
+  celiski-berturk-v7  2 sınıf, girdi çifti ("{y} yıldız", metin); P(çelişki) = mismatchScore,
+                      MISMATCH_THRESHOLD ile karşılaştırılır.
+  konu-berturk-v5c    çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
+                      sıra ve konu başına eşik sonuc.json "konular" / "esik"
+Hepsi aynı temel modelden (dbmdz/bert-base-turkish-cased): sözlük ortak.
+Kuyruk eşikleri: valid+test (4000 yorum, 128 çelişki) üzerinde yakalama >= %95 olan en küçük kuyruk
+(ai-egitim/kod/gece2/esik_son.py): kuyruk %8.4, yakalama %95.3. Aynı seçim yarı-yarı bölmede
+(esik_cv.py, 200 tekrar) görmediği yarıda ort. %93 yakalama, %8 kuyruk verdi.
+yorum çelişki ≥ 0.65 VEYA duygu ters ≥ 0.35 ise kuyruğa düşer (kural backend'de: ikisinden biri).
 Yorum metni loglanmaz.
 """
 import json
@@ -23,12 +26,12 @@ log = logging.getLogger(__name__)
 
 MAX_LEN = 160  # eğitimle aynı
 SENTIMENT = "duygu-berturk-v2b"
-MISMATCH = ("celiski-berturk-v4", "celiski-berturk-v5")
-TOPIC = "konu-berturk-v3"
+MISMATCH = ("celiski-berturk-v7",)
+TOPIC = "konu-berturk-v5c"
 NAMES = (SENTIMENT, *MISMATCH, TOPIC)
-VERSION = "duygu-v2b+celiski-v4v5+konu-v3"
-MISMATCH_THRESHOLD = 0.75
-SENTIMENT_THRESHOLD = 0.70
+VERSION = "duygu-v2b+celiski-v7+konu-v5c"
+MISMATCH_THRESHOLD = 0.65
+SENTIMENT_THRESHOLD = 0.35
 
 
 class Models:

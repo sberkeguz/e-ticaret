@@ -48,6 +48,8 @@ class ReviewAnalysisIntegrationTest {
     @Autowired private UserRepository users;
 
     private final JsonMapper json = JsonMapper.builder().build();
+    /** application.properties review-ai.analysis.expected-model varsayılanı. */
+    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v5c";
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;
@@ -262,7 +264,98 @@ class ReviewAnalysisIntegrationTest {
         verify(ok, times(before)).invoke(any());
     }
 
+    @Test
+    void rerunFlagSendsUnchangedReviewOnceAndKeepsAdminDecisions() throws Exception {
+        long decided = review(5, "Berbat, ilk gün bozuldu.");
+        long fixed = review(4, "Kargo hızlıydı.");
+        RabbitTemplate ok = mock(RabbitTemplate.class);
+        ReviewAnalysisRequester requester = new ReviewAnalysisRequester(named, ok, json, Duration.ofHours(6));
+        requestUntilSent(requester, decided, fixed);
+        handler.handle(analyzed(decided, true, true, List.of()));
+        handler.handle(analyzed(fixed, false, false, List.of(codes.get(0))));
+        decide(decided, "MISMATCH", 200);
+        String body = "{\"topicIds\":[" + topics.get(1) + "],\"inputHash\":\"" + hash(fixed) + "\"}";
+        api.expect(api.put("/api/admin/review-ai/reviews/" + fixed + "/topics", body, admin), 200);
+        String decidedSent = requestedAt(decided);
+        String fixedSent = requestedAt(fixed);
+        requester.requestDue(); // metin aynı, işaret yok: yeniden gitmez
+        assertEquals(decidedSent, requestedAt(decided));
+        assertEquals(fixedSent, requestedAt(fixed));
+
+        // Yeni model: migration işareti koyar (V33 ile aynı).
+        jdbc.update("UPDATE product_reviews SET analysis_rerun_since = now() WHERE id IN (?, ?)", decided, fixed);
+        requestUntilSent(requester, decided, fixed); // metin aynı olsa da ikisi de yeniden gider
+        decidedSent = requestedAt(decided);
+        fixedSent = requestedAt(fixed);
+        requester.requestDue(); // yanıt beklenirken yeniden gitmez
+        assertEquals(decidedSent, requestedAt(decided));
+        assertEquals(fixedSent, requestedAt(fixed));
+
+        // Eski sürüm servis yanıt verirse işaret kalkmaz ama istek hemen yinelenmez (yalnız zaman aşımıyla).
+        handler.handle(analyzed(decided, false, false, List.of(), "eski-model"));
+        assertTrue(rerunPending(decided));
+        requester.requestDue();
+        assertEquals(decidedSent, requestedAt(decided));
+
+        // Beklenen model sonucu: admin kararları korunur, işaret kalkar.
+        handler.handle(analyzed(decided, false, false, List.of(codes.get(2)), EXPECTED_MODEL));
+        handler.handle(analyzed(fixed, true, false, List.of(codes.get(2)), EXPECTED_MODEL));
+        assertEquals("ADMIN_MISMATCH", state(decided));
+        assertEquals("QUEUE", state(fixed));
+        assertEquals(List.of(topics.get(1)), jdbc.queryForList(
+                "SELECT topic_id FROM product_review_topics WHERE review_id = ? ORDER BY topic_id", Long.class, fixed));
+        assertFalse(rerunPending(decided));
+        assertFalse(rerunPending(fixed));
+        requester.requestDue(); // bir kez: işaret kalktı, metin aynı
+        assertEquals(decidedSent, requestedAt(decided));
+        assertEquals(fixedSent, requestedAt(fixed));
+    }
+
+    @Test
+    void v34MergesSevenWeakSeedTopicsAndOldCodesLandOnTarget() throws Exception {
+        java.util.Map<String, String> into = java.util.Map.of("UYM", "KAL", "AKS", "KAL", "ETK", "KAL", "PRF", "KAL",
+                "EGL", "COC", "SAG", "COC", "HED", "PKT");
+        for (var m : into.entrySet()) {
+            assertEquals("CLOSED", jdbc.queryForObject("SELECT status FROM review_topics WHERE code = ?", String.class,
+                    m.getKey()), m.getKey());
+            assertEquals(jdbc.queryForObject("SELECT id FROM review_topics WHERE code = ?", Long.class, m.getValue()),
+                    jdbc.queryForObject("SELECT merged_into FROM review_topics WHERE code = ?", Long.class, m.getKey()));
+        }
+        assertEquals(43, jdbc.queryForObject(
+                "SELECT count(*) FROM review_topics WHERE origin = 'SEED' AND status = 'ACTIVE' AND code NOT LIKE 'T-%'",
+                Integer.class));
+        // Model eski kodu üretse de yorum hedef konuya bağlanır.
+        long r = review(4, "Telefonuma uymadı ama kalitesi iyi.");
+        handler.handle(analyzed(r, false, false, List.of("UYM")));
+        assertEquals(List.of("KAL"), jdbc.queryForList("""
+                SELECT t.code FROM product_review_topics pt JOIN review_topics t ON t.id = pt.topic_id
+                 WHERE pt.review_id = ?""", String.class, r));
+    }
+
     // ---- yardımcılar
+
+    private void requestUntilSent(ReviewAnalysisRequester requester, long... ids) {
+        java.util.Map<Long, String> before = new java.util.HashMap<>();
+        for (long id : ids) {
+            before.put(id, String.valueOf(requestedAt(id)));
+        }
+        for (int i = 0; i < 20; i++) {
+            requester.requestDue();
+            boolean all = true;
+            for (long id : ids) {
+                all &= !before.get(id).equals(String.valueOf(requestedAt(id)));
+            }
+            if (all) {
+                return;
+            }
+        }
+        throw new AssertionError("istek gönderilmedi");
+    }
+
+    private String requestedAt(long reviewId) {
+        return jdbc.queryForObject("SELECT analysis_requested_at::text FROM product_reviews WHERE id = ?",
+                String.class, reviewId);
+    }
 
     private static int mockingCalls(RabbitTemplate template) {
         return (int) org.mockito.Mockito.mockingDetails(template).getInvocations().stream()
@@ -301,9 +394,19 @@ class ReviewAnalysisIntegrationTest {
 
     private ReviewAnalysisEvent.Analyzed analyzed(long reviewId, boolean sentimentMismatch, boolean modelMismatch,
                                                   List<String> topicCodes) {
+        return analyzed(reviewId, sentimentMismatch, modelMismatch, topicCodes, "test-v1");
+    }
+
+    private ReviewAnalysisEvent.Analyzed analyzed(long reviewId, boolean sentimentMismatch, boolean modelMismatch,
+                                                  List<String> topicCodes, String model) {
         return new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), reviewId, hash(reviewId),
                 sentimentMismatch ? 0.95 : 0.05, sentimentMismatch, modelMismatch ? 0.9 : 0.1, modelMismatch,
-                topicCodes, "test-v1");
+                topicCodes, model);
+    }
+
+    private boolean rerunPending(long reviewId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT analysis_rerun_since IS NOT NULL FROM product_reviews WHERE id = ?", Boolean.class, reviewId));
     }
 
     private void decide(long reviewId, String decision, int status) throws Exception {
