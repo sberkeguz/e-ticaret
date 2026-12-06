@@ -51,7 +51,7 @@
           "pattern": "^[0-9a-f]{32}$"
         },
         "sentimentPositive": {
-          "description": "Duygu v1 olumlu olasılığı; 3 yıldızda null.",
+          "description": "Duygu modelinin (v2b, 3 sınıf: olumsuz/olumlu/karışık) olumlu sınıfı olasılığı; karışık yorumda düşük olabilir. 3 yıldızda null.",
           "type": [
             "number",
             "null"
@@ -60,7 +60,7 @@
           "maximum": 1
         },
         "sentimentMismatch": {
-          "description": "Duygu v1'e göre çelişki (1-2 yıldız olumlu ya da 4-5 yıldız olumsuz). sentimentPositive null ise false.",
+          "description": "Duygu modeline göre çelişki: 1-2 yıldızda olumlu, 4-5 yıldızda olumsuz olasılığı ≥ 0.70. Karışık yorum ters sayılmaz. sentimentPositive null ise false.",
           "type": "boolean"
         },
         "mismatchScore": {

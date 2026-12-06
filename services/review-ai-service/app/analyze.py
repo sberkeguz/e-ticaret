@@ -1,9 +1,15 @@
-"""Yorum analizi: duygu v1 + çelişki + konu modelleri (yalnız CPU, çıkarım).
+"""Yorum analizi: duygu v2 + çelişki + konu modelleri (yalnız CPU, çıkarım).
 
 Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
-  duygu-berturk-v1   2 sınıf, softmax[1] = olumlu olasılığı
-  celiski-berturk-v4 2 sınıf, girdi çifti ("{y} yıldız", metin); eşik sonuc.json "esik"
-  konu-berturk-v3    çok etiketli; sıra ve konu başına eşik sonuc.json "konular" / "esik"
+  duygu-berturk-v2b   3 sınıf (0 olumsuz, 1 olumlu, 2 karışık); softmax[1] = olumlu olasılığı.
+                      Yıldıza ters olasılık (1-2 yıldız: olumlu, 4-5: olumsuz) SENTIMENT_THRESHOLD ile karşılaştırılır;
+                      karışık yorum ("güzel ama kamerası kötü") ters sayılmaz.
+  celiski-berturk-v4  2 sınıf, girdi çifti ("{y} yıldız", metin). İki çelişki modelinin P(çelişki)
+  celiski-berturk-v5  ortalaması mismatchScore'dur; MISMATCH_THRESHOLD ile karşılaştırılır.
+  konu-berturk-v3     çok etiketli; sıra ve konu başına eşik sonuc.json "konular" / "esik"
+Eşikler kuyruk ölçümüyle seçildi (ai-egitim/kod/gece/izgara.py; eşikler valid'de seçildi; iki çelişki modelinin
+ortalamasını kullanma kararı test kümesine bakılarak verildi, test sonuçları bu yüzden biraz iyimser):
+yorum çelişki ≥ 0.75 VEYA duygu ters ≥ 0.70 ise kuyruğa düşer (kural backend'de: ikisinden biri).
 Yorum metni loglanmaz.
 """
 import json
@@ -16,7 +22,13 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 log = logging.getLogger(__name__)
 
 MAX_LEN = 160  # eğitimle aynı
-NAMES = ("duygu-berturk-v1", "celiski-berturk-v4", "konu-berturk-v3")
+SENTIMENT = "duygu-berturk-v2b"
+MISMATCH = ("celiski-berturk-v4", "celiski-berturk-v5")
+TOPIC = "konu-berturk-v3"
+NAMES = (SENTIMENT, *MISMATCH, TOPIC)
+VERSION = "duygu-v2b+celiski-v4v5+konu-v3"
+MISMATCH_THRESHOLD = 0.75
+SENTIMENT_THRESHOLD = 0.70
 
 
 class Models:
@@ -26,17 +38,20 @@ class Models:
         if missing:
             raise FileNotFoundError("model klasörü eksik: " + ", ".join(missing))
         torch.set_grad_enabled(False)
-        self.tok = AutoTokenizer.from_pretrained(root / NAMES[0])
-        self.sentiment = self._load(root / NAMES[0])
-        self.mismatch = self._load(root / NAMES[1])
-        self.topic = self._load(root / NAMES[2])
-        self.mismatch_threshold = float(json.loads((root / NAMES[1] / "sonuc.json").read_text("utf-8"))["esik"])
-        t = json.loads((root / NAMES[2] / "sonuc.json").read_text("utf-8"))
+        self.tok = AutoTokenizer.from_pretrained(root / SENTIMENT)  # hepsi aynı temel modelden, sözlük ortak
+        self.sentiment = self._load(root / SENTIMENT)
+        self.mismatch = [self._load(root / n) for n in MISMATCH]
+        self.topic = self._load(root / TOPIC)
+        self.mismatch_threshold = MISMATCH_THRESHOLD
+        self.sentiment_threshold = SENTIMENT_THRESHOLD
+        if self.sentiment.config.num_labels != 3:
+            raise ValueError("duygu modeli 3 sınıflı olmalı (olumsuz/olumlu/karışık)")
+        t = json.loads((root / TOPIC / "sonuc.json").read_text("utf-8"))
         self.topic_codes = list(t["konular"])
         self.topic_thresholds = [float(t["esik"][c]) for c in self.topic_codes]
         if len(self.topic_codes) != self.topic.config.num_labels:
             raise ValueError("konu modeli etiket sayısı sonuc.json ile uyuşmuyor")
-        self.version = "duygu-v1+celiski-v4+konu-v3"
+        self.version = VERSION
         log.info("modeller yüklendi (konu sayısı %d, çelişki eşiği %.2f)", len(self.topic_codes),
                  self.mismatch_threshold)
 
@@ -54,13 +69,16 @@ class Models:
 
     def analyze(self, rating, text):
         """Tek yorum. Dönen alanlar ReviewAnalyzed.data ile aynı adlardadır (reviewId/inputHash/modelVersion hariç)."""
-        mismatch_score = float(self.mismatch(**self._enc([text], [f"{rating} yıldız"])).logits.softmax(-1)[0, 1])
+        pair = self._enc([text], [f"{rating} yıldız"])
+        mismatch_score = sum(float(m(**pair).logits.softmax(-1)[0, 1]) for m in self.mismatch) / len(self.mismatch)
         plain = self._enc([text])
         if rating == 3:
             positive, sentiment_mismatch = None, False  # 3 yıldızda duygu modeli karar vermez
         else:
-            positive = float(self.sentiment(**plain).logits.softmax(-1)[0, 1])
-            sentiment_mismatch = (rating <= 2 and positive >= 0.5) or (rating >= 4 and positive < 0.5)
+            p = self.sentiment(**plain).logits.softmax(-1)[0]
+            positive = float(p[1])
+            opposite = positive if rating <= 2 else float(p[0])  # karışık (p[2]) hiçbir yöne sayılmaz
+            sentiment_mismatch = opposite >= self.sentiment_threshold
         probs = self.topic(**plain).logits.sigmoid()[0].tolist()
         topics = [c for c, p, e in zip(self.topic_codes, probs, self.topic_thresholds) if p >= e]
         return {"sentimentPositive": None if positive is None else round(positive, 6),

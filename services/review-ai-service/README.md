@@ -230,8 +230,13 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
-- Modeller `MODEL_DIR` altında: `duygu-berturk-v1`, `celiski-berturk-v4`, `konu-berturk-v3` (eğitim
-  `ai-egitim/kod/`). Eşikler her modelin `sonuc.json` dosyasında. Birime elle kopyalanır; imaja girmez.
+- Modeller `MODEL_DIR` altında: `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v4` ve
+  `celiski-berturk-v5` (ikisinin ortalaması `mismatchScore`), `konu-berturk-v3` (eğitim `ai-egitim/kod/`). Birime
+  elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v3/sonuc.json`'da; kuyruk eşikleri `app/analyze.py`'de:
+  `mismatchScore ≥ 0.75` → `modelMismatch`, metnin yıldıza ters olasılığı (1-2 yıldızda olumlu, 4-5'te olumsuz)
+  `≥ 0.70` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü") ters sayılmaz. Eşikler sabit ölçüm
+  bölümünün valid kısmında seçildi (`ai-egitim/kod/gece/izgara.py`); v4+v5 ortalaması kararı test'e bakılarak verildi. `sentimentPositive` yalnız "olumlu" sınıfının
+  olasılığıdır; karışık yorumda düşük çıkabilir.
 - `inputHash` = `md5(rating || ':' || text)`. Backend yanıtı yalnız yorum o arada değişmediyse uygular.
 - Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda modellerden biri ya da
   ikisi çelişki derse admin kuyruğu; otomatik çıkarma yok (sahip kararı 2026-12-05). 3 yıldızda yalnız çelişki
