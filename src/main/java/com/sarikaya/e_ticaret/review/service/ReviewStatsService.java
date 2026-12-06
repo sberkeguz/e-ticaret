@@ -24,8 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class ReviewStatsService {
 
     /**
-     * Yorumun puanı ortalamaya ve yıldız dağılımına girer mi. Girmez yalnızca: çelişki kararı "EXCLUDED" (iki model
-     * de çelişki dedi) ya da "ADMIN_MISMATCH" VE karar yorumun şu anki (puan, metin) çiftine ait. Yorum düzenlenince
+     * Yorumun puanı ortalamaya ve yıldız dağılımına girer mi. Girmez yalnızca: çelişki kararı "EXCLUDED" (eski kayıt; 2026-12-05
+     * sonrası üretilmez) ya da "ADMIN_MISMATCH" VE karar yorumun şu anki (puan, metin) çiftine ait. Yorum düzenlenince
      * karar eskir ve yorum yeniden sayılır. Metinsiz yorumda imza NULL olur; coalesce ile "sayılır".
      * Yorum yayında kalır, metni özete ve metin sayısına girer; yalnız yıldızı sayılmaz.
      */

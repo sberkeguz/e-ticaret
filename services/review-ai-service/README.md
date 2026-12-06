@@ -230,11 +230,12 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
-- Modeller `MODEL_DIR` altında: `duygu-berturk-v1`, `celiski-berturk-v3`, `konu-berturk-v2` (eğitim
+- Modeller `MODEL_DIR` altında: `duygu-berturk-v1`, `celiski-berturk-v4`, `konu-berturk-v3` (eğitim
   `ai-egitim/kod/`). Eşikler her modelin `sonuc.json` dosyasında. Birime elle kopyalanır; imaja girmez.
 - `inputHash` = `md5(rating || ':' || text)`. Backend yanıtı yalnız yorum o arada değişmediyse uygular.
-- Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda iki model de çelişki
-  derse yıldız ortalamadan çıkar; yalnız biri derse admin kuyruğu. 3 yıldızda yalnız çelişki modeli; derse kuyruk.
+- Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda modellerden biri ya da
+  ikisi çelişki derse admin kuyruğu; otomatik çıkarma yok (sahip kararı 2026-12-05). 3 yıldızda yalnız çelişki
+  modeli; derse kuyruk.
 - Konu keşfi: konusuz en az 50 yorum varsa günde bir (04:30) en çok 2000 yorum gönderilir. Servis benzerleri
   kümeler; en az `minClusterSize` yorumluk her küme için ad + anahtar sözcük önerir. Öneri admin onayına kadar
   müşteriye görünmez. Küme yoksa yanıt yoktur.

@@ -81,7 +81,7 @@ class ReviewAnalysisIntegrationTest {
 
     @Test
     void ruleMatchesOwnerDecision() {
-        assertEquals("EXCLUDED", ReviewAnalysisHandler.mismatchState(5, true, true));
+        assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(5, true, true)); // otomatik çıkarma yok
         assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(1, true, false));
         assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(4, false, true));
         assertEquals("OK", ReviewAnalysisHandler.mismatchState(2, false, false));
@@ -90,26 +90,27 @@ class ReviewAnalysisIntegrationTest {
     }
 
     @Test
-    void bothModelsAgreeStarsLeaveAverageButReviewStaysPublished() throws Exception {
+    void bothModelsAgreeStillGoesToQueueAndCountsUntilAdminDecides() throws Exception {
         long good = review(5, "Harika ürün, çok memnun kaldım.");
         long odd = review(5, "Berbat, ilk gün bozuldu, çöpe attım.");
         assertEquals(2, summary().get("ratingCount").asInt());
 
         handler.handle(analyzed(odd, true, true, List.of()));
 
+        assertEquals("QUEUE", state(odd));
+        assertEquals(2, summary().get("ratingCount").asInt()); // admin karar verene kadar sayılır
+        assertEquals(1, mismatches("QUEUE").get("total").asInt());
+        assertEquals(0, mismatches("EXCLUDED").get("total").asInt());
+        assertEquals(2, list("").get("items").size());
+
+        decide(odd, "MISMATCH", 200);
         JsonNode s = summary();
         assertEquals(1, s.get("ratingCount").asInt());
-        assertEquals(2, s.get("textCount").asInt()); // metin yayında, özete girer
-        assertEquals(0, s.get("distribution").get("5").asInt() - 1);
-        assertEquals(2, list("").get("items").size());
-        assertEquals("EXCLUDED", state(odd));
-        assertEquals("OK", state(good) == null ? "OK" : "OK");
-        // Admin kuyruğunda değil; "EXCLUDED" listesinde görünür ve geri alınabilir.
+        assertEquals(2, s.get("textCount").asInt()); // metin yayında kalır
+        assertEquals("ADMIN_MISMATCH", state(odd));
+        assertEquals(1, summary().get("distribution").get("5").asInt());
         assertEquals(0, mismatches("QUEUE").get("total").asInt());
-        assertEquals(1, mismatches("EXCLUDED").get("total").asInt());
-        decide(odd, "NO_MISMATCH", 200);
-        assertEquals(2, summary().get("ratingCount").asInt());
-        assertEquals("ADMIN_OK", state(odd));
+        assertEquals("NONE", state(good)); // analiz edilmeyen yorum
     }
 
     @Test
@@ -139,6 +140,8 @@ class ReviewAnalysisIntegrationTest {
         long r = review(5, "Berbat ürün, almayın.");
         String oldHash = hash(r);
         handler.handle(analyzed(r, true, true, List.of()));
+        assertEquals(1, summary().get("ratingCount").asInt()); // kuyrukta: admin karar verene kadar sayılır
+        decide(r, "MISMATCH", 200);
         assertEquals(0, summary().get("ratingCount").asInt());
 
         jdbc.update("UPDATE product_reviews SET body = 'Sonradan düzelttim, gayet iyi.' WHERE id = ?", r);

@@ -2,8 +2,8 @@
 
 Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
   duygu-berturk-v1   2 sınıf, softmax[1] = olumlu olasılığı
-  celiski-berturk-v3 2 sınıf, girdi çifti ("{y} yıldız", metin); eşik sonuc.json "esik"
-  konu-berturk-v2    çok etiketli; sıra ve konu başına eşik sonuc.json "konular" / "esik"
+  celiski-berturk-v4 2 sınıf, girdi çifti ("{y} yıldız", metin); eşik sonuc.json "esik"
+  konu-berturk-v3    çok etiketli; sıra ve konu başına eşik sonuc.json "konular" / "esik"
 Yorum metni loglanmaz.
 """
 import json
@@ -16,7 +16,7 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 log = logging.getLogger(__name__)
 
 MAX_LEN = 160  # eğitimle aynı
-NAMES = ("duygu-berturk-v1", "celiski-berturk-v3", "konu-berturk-v2")
+NAMES = ("duygu-berturk-v1", "celiski-berturk-v4", "konu-berturk-v3")
 
 
 class Models:
@@ -36,7 +36,7 @@ class Models:
         self.topic_thresholds = [float(t["esik"][c]) for c in self.topic_codes]
         if len(self.topic_codes) != self.topic.config.num_labels:
             raise ValueError("konu modeli etiket sayısı sonuc.json ile uyuşmuyor")
-        self.version = "duygu-v1+celiski-v3+konu-v2"
+        self.version = "duygu-v1+celiski-v4+konu-v3"
         log.info("modeller yüklendi (konu sayısı %d, çelişki eşiği %.2f)", len(self.topic_codes),
                  self.mismatch_threshold)
 

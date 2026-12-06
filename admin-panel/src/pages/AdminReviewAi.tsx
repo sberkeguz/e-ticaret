@@ -74,8 +74,8 @@ export function MismatchQueue() {
                 </label>
             </div>
             <p className="section-caption">
-                İki model de çelişki derse yıldız ortalamadan kendiliğinden çıkar. Yalnız biri derse yorum buraya gelir ve
-                siz karar verene kadar sayılır. Yorum her durumda yayında kalır.
+                Yapay zekânın çelişkili bulduğu her yorum buraya gelir ve siz karar verene kadar ortalamaya sayılır.
+                "Çelişki var" derseniz yıldızı ortalamadan çıkar. Yorum her durumda yayında kalır.
             </p>
             {error && <p className="error-banner" role="alert">{error}</p>}
             {list.status === "loading" && <p className="section-caption" role="status">Yükleniyor…</p>}

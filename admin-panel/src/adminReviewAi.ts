@@ -25,7 +25,7 @@ export const MISMATCH_PAGE_SIZE = 20;
 
 export const MISMATCH_STATE_LABELS: Record<MismatchState, string> = {
     QUEUE: "Bekleyen (karar sizde)",
-    EXCLUDED: "Otomatik çıkarılan",
+    EXCLUDED: "Otomatik çıkarılan (eski)",
     ADMIN_MISMATCH: "Çelişki dediklerim",
     ADMIN_OK: "Çelişki yok dediklerim",
 };

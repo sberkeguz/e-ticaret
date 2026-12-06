@@ -17,11 +17,12 @@ import java.util.UUID;
  * <p>
  * Çelişki kararı (sahibin kuralı):
  * <ul>
- *   <li>1-2 ve 4-5 yıldız: iki model de çelişki derse EXCLUDED (yıldız ortalamaya girmez, yorum yayında kalır,
- *       müşteri not görmez); yalnız biri derse QUEUE (admin kontrol eder, karar verene kadar sayılır); hiçbiri
- *       demezse OK.</li>
+ *   <li>1-2 ve 4-5 yıldız: duygu modeli ya da çelişki modeli (biri ya da ikisi) çelişki derse QUEUE (admin kontrol
+ *       eder, karar verene kadar sayılır); hiçbiri demezse OK. İki model çoğunlukla aynı yorumları işaretlediği için
+ *       sahip 2026-12-05'te otomatik çıkarmayı (EXCLUDED) kaldırdı; son söz her zaman admindedir.</li>
  *   <li>3 yıldız: yalnız çelişki modeli. Çelişki → QUEUE, değilse OK.</li>
  * </ul>
+ * EXCLUDED durumu yalnız eski kayıtlar için okunur; yeni analiz bu durumu üretmez.
  * Sonuç yalnız yorumun şu anki (puan, metin) imzasına aitse uygulanır; yorum değiştiyse olay yok sayılır (yeni
  * analiz zaten istenir). Admin bu imza için karar verdiyse (ADMIN_OK / ADMIN_MISMATCH) çelişki durumu ezilmez.
  * Kilit sırası her yerdeki gibi: ürün sayı satırı → yorum.
@@ -53,9 +54,6 @@ public class ReviewAnalysisHandler {
     public static String mismatchState(int rating, boolean sentimentMismatch, boolean modelMismatch) {
         if (rating == 3) {
             return modelMismatch ? "QUEUE" : "OK";
-        }
-        if (sentimentMismatch && modelMismatch) {
-            return "EXCLUDED";
         }
         return sentimentMismatch || modelMismatch ? "QUEUE" : "OK";
     }
