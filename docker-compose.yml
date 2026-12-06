@@ -245,10 +245,10 @@
         retries: 20
         start_period: 15s
 
-    # Yorum özeti üreten yapay zekâ servisi (Python, CPU). Backend ile yalnızca RabbitMQ üzerinden konuşur
-    # (komut: review-ai.summary-requests, olaylar: reviews exchange'i). Veritabanı kullanmaz.
-    # Kodu henüz yazılmadı (services/review-ai-service/README.md): "ai" profilinde durur, varsayılan "up"
-    # bu servisi kurmaz. Açmak için: docker compose --profile ai up -d --build review-ai-service
+    # Yorum analizi (çelişki + konu) yapan yapay zekâ servisi (Python, CPU). Backend ile yalnızca RabbitMQ üzerinden
+    # konuşur (komut: review-ai.analysis-requests, olaylar: reviews exchange'i). Veritabanı kullanmaz. Modeller
+    # review_ai_models birimine elle kopyalanır (services/review-ai-service/README.md). Özet tüketicisi henüz yok.
+    # "ai" profilinde durur, varsayılan "up" bu servisi kurmaz. Açmak için: docker compose --profile ai up -d --build review-ai-service
     review-ai-service:
       profiles: [ ai ]
       build:
@@ -322,6 +322,9 @@
         INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN .env dosyasinda tanimli olmali}
         # Yapay zekâ özeti isteği gönderimi; yalnız "true" açar (varsayılan kapalı, bkz. README).
         REVIEW_AI_ENABLED: ${REVIEW_AI_ENABLED:-false}
+        # Yorum analizi (çelişki + konu) isteği gönderimi; yalnız "true" açar. review-ai-service modelleriyle
+        # çalışmıyorken kapalı bırakın (istekler kuyrukta 6 saat bekleyip düşer).
+        REVIEW_AI_ANALYSIS_ENABLED: ${REVIEW_AI_ANALYSIS_ENABLED:-false}
         APP_FRONTEND_URL: ${APP_FRONTEND_URL:-http://localhost:3000}
       ports:
         - "8080:8080"
