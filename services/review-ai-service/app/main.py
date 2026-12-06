@@ -15,7 +15,7 @@ from .rabbit import Consumer
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "2")))
+    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "1")))
     url = os.environ["RABBITMQ_URL"]
     state = {"consumer": None}
     serve(lambda: state["consumer"] is not None and state["consumer"].connected.is_set())

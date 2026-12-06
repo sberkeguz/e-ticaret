@@ -260,9 +260,9 @@
         # ":?" YOK: compose profil dışındaki servisleri de değişken açısından okur; zorunlu olsaydı şifre eksikken
         # varsayılan "up" (ödeme dahil) da durur. Şifre eksikse rabbitmq-init-review-ai düşer, bu servis başlamaz.
         RABBITMQ_URL: amqp://${RABBITMQ_REVIEW_AI_USER:-review_ai}:${RABBITMQ_REVIEW_AI_PASSWORD:-}@rabbitmq:5672
-        # GPU varsayılmaz. İş parçacığı sayısı CPU limitiyle aynı tutulur.
+        # GPU varsayılmaz. İş parçacığı sayısı CPU limitiyle aynı tutulur. 1 çekirdek (sahip kararı 2026-12-07): site yükü altında yapay zekâ işlemciyi kapamaz; inceleme biraz geç gelir.
         DEVICE: cpu
-        OMP_NUM_THREADS: "2"
+        OMP_NUM_THREADS: "1"
         # Model dosyaları adlı birimde durur; konteyner yeniden kurulunca yeniden indirilmez.
         MODEL_DIR: /models
       ports:
@@ -280,7 +280,7 @@
       deploy:
         resources:
           limits:
-            cpus: "2"
+            cpus: "1"
             memory: 4g
       healthcheck:
         # ready: RabbitMQ bağlantısı açık ve model yüklü. İmajda wget/curl yok; python ile sorulur.

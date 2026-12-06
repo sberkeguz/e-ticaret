@@ -43,10 +43,10 @@ Ortam değişkenleri (compose verir):
 |---|---|---|
 | `RABBITMQ_URL` | `amqp://review_ai:<şifre>@rabbitmq:5672` | Servisin kendi kullanıcısı (izinler aşağıda) |
 | `DEVICE` | `cpu` | GPU varsayılmaz |
-| `OMP_NUM_THREADS` | `2` | Compose CPU limitiyle (2 çekirdek) aynı |
+| `OMP_NUM_THREADS` | `1` | Compose CPU limitiyle (1 çekirdek) aynı |
 | `MODEL_DIR` | `/models` | `review_ai_models` adlı birim; model bir kez indirilir, yeniden kurulumda kalır |
 
-Port `127.0.0.1:8083` (yalnız bu bilgisayardan). Kaynak limiti: 2 CPU, 4 GB bellek. Kapanışta 60 sn süre tanınır.
+Port `127.0.0.1:8083` (yalnız bu bilgisayardan). Kaynak limiti: 1 CPU (sahip kararı 2026-12-07; site yükünü korur), 4 GB bellek. Kapanışta 60 sn süre tanınır.
 
 - `GET /health/live` → süreç ayakta (200).
 - `GET /health/ready` → RabbitMQ bağlantısı açık **ve** model yüklü (200), değilse 503. Compose ve Dockerfile
@@ -238,7 +238,7 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   ters sayılmaz. Beklenen sonuç (yarı-yarı bölme, görülmeyen yarı, 200 tekrar, `ai-egitim/kod/gece2/esik_cv.py`):
   kuyruk ~%8, yakalama ortalama %93 (en kötü %10'luk dilimde %89). Eşikler valid+test (4000 yorum, 128 çelişki)
   üzerinde yakalama ≥ %95 olan en küçük kuyruk olarak seçildi (`esik_son.py`; aynı kümede %95.3, iyimser).
-  Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da (2 iş parçacığı) yorum başına ~110 ms, bellek ~1.7 GB. `sentimentPositive` yalnız
+  Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da yorum başına 1 iş parçacığıyla (compose) ~195 ms, 2 ile ~110 ms; bellek ~1.7 GB. `sentimentPositive` yalnız
   "olumlu" sınıfının olasılığıdır; karışık yorumda düşük çıkabilir.
 - Model değişince eski yorumlar bir kez yeniden incelenir: migration `analysis_rerun_since` işaretini koyar (V33),
   backend işaretli yorumları yeniden ister, işaret yalnız `review-ai.analysis.expected-model`
