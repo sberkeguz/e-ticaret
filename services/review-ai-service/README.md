@@ -231,8 +231,8 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
 - Modeller `MODEL_DIR` altında: `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
-  (`mismatchScore`), `konu-berturk-v5c` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme")
-  (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v5c/sonuc.json`'da;
+  (`mismatchScore`), `konu-berturk-v6` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme")
+  (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v6/sonuc.json`'da;
   kuyruk eşikleri `app/analyze.py`'de: `mismatchScore ≥ 0.65` → `modelMismatch`, metnin yıldıza ters olasılığı
   (1-2 yıldızda olumlu, 4-5'te olumsuz) `≥ 0.35` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü")
   ters sayılmaz. Beklenen sonuç (yarı-yarı bölme, görülmeyen yarı, 200 tekrar, `ai-egitim/kod/gece2/esik_cv.py`):

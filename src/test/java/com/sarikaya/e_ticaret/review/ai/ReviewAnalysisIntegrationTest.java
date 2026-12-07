@@ -49,7 +49,7 @@ class ReviewAnalysisIntegrationTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
     /** application.properties review-ai.analysis.expected-model varsayılanı. */
-    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v5c";
+    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v6";
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;

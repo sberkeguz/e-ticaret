@@ -6,7 +6,7 @@ Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
                       karışık yorum ("güzel ama kamerası kötü") ters sayılmaz.
   celiski-berturk-v7  2 sınıf, girdi çifti ("{y} yıldız", metin); P(çelişki) = mismatchScore,
                       MISMATCH_THRESHOLD ile karşılaştırılır.
-  konu-berturk-v5c    çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
+  konu-berturk-v6     çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
                       sıra ve konu başına eşik sonuc.json "konular" / "esik"
 Hepsi aynı temel modelden (dbmdz/bert-base-turkish-cased): sözlük ortak.
 Kuyruk eşikleri: valid+test (4000 yorum, 128 çelişki) üzerinde yakalama >= %95 olan en küçük kuyruk
@@ -27,9 +27,9 @@ log = logging.getLogger(__name__)
 MAX_LEN = 160  # eğitimle aynı
 SENTIMENT = "duygu-berturk-v2b"
 MISMATCH = ("celiski-berturk-v7",)
-TOPIC = "konu-berturk-v5c"
+TOPIC = "konu-berturk-v6"
 NAMES = (SENTIMENT, *MISMATCH, TOPIC)
-VERSION = "duygu-v2b+celiski-v7+konu-v5c"
+VERSION = "duygu-v2b+celiski-v7+konu-v6"
 MISMATCH_THRESHOLD = 0.65
 SENTIMENT_THRESHOLD = 0.35
 

@@ -27,7 +27,7 @@ def analyze_cmd(**over):
 
 
 class FakeModels:
-    version = "duygu-v2b+celiski-v7+konu-v5c"
+    version = "duygu-v2b+celiski-v7+konu-v6"
 
     def __init__(self, fail=False):
         self.fail = fail
