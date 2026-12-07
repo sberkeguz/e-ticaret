@@ -253,6 +253,8 @@ public sealed class FakeAutoDeliveryQaTests(ContainersFixture containers)
     {
         await using var app = App();
         await DrainAsync(app);
+        // Ortak veritabanında önceki testlerden süresi dolmuş gönderi kalabilir; sayım yalnız bu testin gönderisini ölçsün.
+        await RunAutoDeliveryAsync(app);
         var (orderId, trackingNumber) = await CreatedAsync(app);
         var gateway = app.Services.GetRequiredService<FakeCarrierGateway>();
         var poller = app.Services.GetRequiredService<TrackingPoller>();
