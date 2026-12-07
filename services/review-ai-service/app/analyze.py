@@ -91,13 +91,24 @@ class Models:
                 "topics": topics}
 
     def embed(self, texts, batch=32):
-        """Konu modelinin gövdesinden ortalama havuzlanmış, birim uzunluklu vektörler (konu keşfi için)."""
+        """Konu modelinin gövdesinden ortalama havuzlanmış, birim uzunluklu vektörler (konu keşfi için).
+
+        Metinler uzunluğa göre sıralanıp paketlenir: bir pakette herkes en uzun metnin boyuna doldurulduğu için
+        karışık sıra 1 çekirdekte 2000 yorumda ~14 dk sürüyordu (RabbitMQ heartbeat 600 sn'yi aşar); sıralı ~1,5 dk.
+        Dönen satırlar girdi sırasındadır.
+        """
+        if not texts:
+            return None
         base = self.topic.base_model
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         out = []
-        for i in range(0, len(texts), batch):
-            e = self._enc(texts[i:i + batch])
+        for i in range(0, len(order), batch):
+            e = self._enc([texts[j] for j in order[i:i + batch]])
             h = base(**e).last_hidden_state
             m = e["attention_mask"].unsqueeze(-1).to(h.dtype)
             v = (h * m).sum(1) / m.sum(1).clamp(min=1)
             out.append(torch.nn.functional.normalize(v, dim=-1))
-        return torch.cat(out).numpy() if out else None
+        sorted_vec = torch.cat(out)
+        result = torch.empty_like(sorted_vec)
+        result[torch.tensor(order)] = sorted_vec
+        return result.numpy()

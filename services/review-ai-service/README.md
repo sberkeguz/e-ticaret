@@ -250,6 +250,7 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   modeli; derse kuyruk.
 - Konu keşfi: konusuz en az 50 yorum varsa günde bir (04:30) en çok 2000 yorum gönderilir. Servis benzerleri
   kümeler; en az `minClusterSize` yorumluk her küme için ad + anahtar sözcük önerir. Öneri admin onayına kadar
-  müşteriye görünmez. Küme yoksa yanıt yoktur.
+  müşteriye görünmez. Küme yoksa yanıt yoktur. 1 çekirdekte süre (metinler uzunluğa göre paketlenir): 2000 yorum
+  ~97 sn, 5000 yorum ~238 sn. Tüketici bu sürede mesajı tutar; süre RabbitMQ heartbeat'ten (600 sn) kısa kalmalı.
 - Backend tarafı `review-ai.analysis.enabled=true` ile açılır (varsayılan kapalı).
-- Testler: `python -m unittest` (model ve RabbitMQ gerekmez).
+- Testler: `python -m unittest` (model ve RabbitMQ gerekmez). Gerçek model testleri için `REVIEW_AI_TEST_MODELS=<model klasörü>`.

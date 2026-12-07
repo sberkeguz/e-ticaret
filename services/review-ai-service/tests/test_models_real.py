@@ -38,3 +38,18 @@ class RealModelTest(unittest.TestCase):
     def test_three_stars_skip_sentiment(self):
         o = self.m.analyze(3, "Fena değil")
         self.assertIsNone(o["sentimentPositive"])
+
+    def test_embed_keeps_input_order(self):
+        # embed metinleri uzunluğa göre sıralayıp işler; sonuç yine girdi sırasında olmalı ve tek tek
+        # hesaplanan vektörlerle aynı çıkmalı (doldurma maskeyle dışarıda kalır).
+        texts = ["Kargo çok hızlı geldi, paketleme de özenliydi, satıcıya teşekkürler",
+                 "Güzel", "Kumaşı ince ama fiyatına göre idare eder", "Bozuk geldi"]
+        together = self.m.embed(texts, batch=3)
+        self.assertEqual(together.shape[0], len(texts))
+        for i, t in enumerate(texts):
+            with self.subTest(text=t):
+                alone = self.m.embed([t])[0]
+                self.assertGreater(float((together[i] * alone).sum()), 0.999)
+
+    def test_embed_empty_is_none(self):
+        self.assertIsNone(self.m.embed([]))
