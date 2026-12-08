@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
+import java.util.Arrays;
+import java.util.Objects;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -213,6 +215,13 @@ public class ReviewService {
     private void apply(ProductReview review, User user, ReviewInput input, Instant now) {
         DisplayNames.Result name = DisplayNames.compute(user.getFirstName(), user.getLastName(), input.nameDisplay());
         Set<FilterReason> reasons = EnumSet.noneOf(FilterReason.class);
+        // Yapay zekânın çektiği yorum aynı puan ve metinle yeniden kaydedilirse incelemede kalır: aynı imza yeniden
+        // analiz edilmez, yoksa yorum yalnızca "kaydet"e basılarak yayına dönerdi. Metin ya da puan değişirse yeni
+        // sürüm yayına girer ve yeniden analiz edilir (imza değişti).
+        if (aiHeld(review) && Objects.equals(review.getRating(), input.rating())
+                && Objects.equals(review.getBody(), input.text())) {
+            reasons.add(FilterReason.AI_OFFENSIVE);
+        }
         if (input.text() != null) {
             reasons.addAll(filter.check(input.text()));
         }
@@ -232,6 +241,12 @@ public class ReviewService {
             review.setStatus(ReviewStatus.IN_REVIEW);
             review.setFilterReasons(reasons.stream().map(Enum::name).sorted().collect(Collectors.joining(",")));
         }
+    }
+
+    private static boolean aiHeld(ProductReview review) {
+        String reasons = review.getFilterReasons();
+        return review.getStatus() == ReviewStatus.IN_REVIEW && reasons != null
+                && Arrays.asList(reasons.split(",")).contains(FilterReason.AI_OFFENSIVE.name());
     }
 
     private OwnReview own(ProductReview review, boolean votedByMe) {

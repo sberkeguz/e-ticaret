@@ -35,6 +35,24 @@ class RealModelTest(unittest.TestCase):
                 o = self.m.analyze(rating, text)
                 self.assertFalse(o["sentimentMismatch"] or o["modelMismatch"])
 
+    def test_offensive_reviews_are_flagged(self):
+        # Kelime listesinin kaçırdığı türler: bağlamla hakaret, gizlenmiş yazım, tehdit, argo. Cümleler eğitim
+        # şablonlarında yok (Müdür 2026-12-08: ezber değil genelleme ölçülsün).
+        for text in ("Bu kargocuyu işe alanın aklına şaşayım, mal herif kutuyu ezmiş.",
+                     "S.i.k.t.i.r olun gidin paramı iade edin",
+                     "Bir daha geç getirirsen o kuryenin bacaklarını kırarım",
+                     "Hıyar ağası gibi davranan satıcı, kaba saba adam"):
+            with self.subTest(text=text):
+                self.assertTrue(self.m.analyze(1, text)["offensive"])
+
+    def test_harsh_or_double_meaning_reviews_are_not_flagged(self):
+        for text in ("Kutunun içinden çıkan malzemeler eksiksizdi, montaj kolay.",
+                     "Salatalık ve hıyar turşusu için ideal kavanoz.",
+                     "Kargo resmen felaketti, kutu yamulmuş ama ürün sağlam.",
+                     "Fiyatı çok yüksek, rezalet bir zam yapmışlar."):
+            with self.subTest(text=text):
+                self.assertFalse(self.m.analyze(2, text)["offensive"])
+
     def test_three_stars_skip_sentiment(self):
         o = self.m.analyze(3, "Fena değil")
         self.assertIsNone(o["sentimentPositive"])

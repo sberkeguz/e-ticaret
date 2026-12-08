@@ -19,6 +19,9 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Analiz sözleşmesi (contract/analysis): örnekler şemalara uyar, backend'in ürettiği komutlar şemaya uyar, servisin
@@ -61,6 +64,37 @@ class ReviewAnalysisContractFilesTest {
         var proposed = assertInstanceOf(ReviewAnalysisEvent.TopicsProposed.class,
                 parse("review-topics-proposed", "review.topics.proposed"));
         assertFalse(proposed.proposals().isEmpty());
+    }
+
+    @Test
+    void kotuIcerikAlanlariIstegeBagli() {
+        var withScore = assertInstanceOf(ReviewAnalysisEvent.Analyzed.class,
+                parse("review-analyzed", "review.analysis.completed"));
+        assertEquals(0.0213, withScore.offensiveScore());
+        assertFalse(withScore.offensive());
+
+        ObjectNode old = (ObjectNode) example("review-analyzed");
+        ((ObjectNode) old.get("data")).remove("offensiveScore");
+        ((ObjectNode) old.get("data")).remove("offensive");
+        assertEquals(List.of(), JsonSchemaSubset.validate(schema("review-analyzed"), old)); // eski servis sürümü
+        var withoutScore = (ReviewAnalysisEvent.Analyzed) ReviewAnalysisEvents.parse(JSON, JSON.writeValueAsBytes(old),
+                "review.analysis.completed", null, null);
+        assertNull(withoutScore.offensiveScore());
+        assertFalse(withoutScore.offensive());
+
+        ObjectNode flagged = (ObjectNode) example("review-analyzed");
+        ((ObjectNode) flagged.get("data")).put("offensiveScore", 0.93).put("offensive", true);
+        assertTrue(((ReviewAnalysisEvent.Analyzed) ReviewAnalysisEvents.parse(JSON, JSON.writeValueAsBytes(flagged),
+                "review.analysis.completed", null, null)).offensive());
+
+        ObjectNode bad = (ObjectNode) example("review-analyzed");
+        ((ObjectNode) bad.get("data")).putNull("offensiveScore").put("offensive", true);
+        assertThrows(RuntimeException.class, () -> ReviewAnalysisEvents.parse(JSON, JSON.writeValueAsBytes(bad),
+                "review.analysis.completed", null, null));
+        ((ObjectNode) bad.get("data")).put("offensiveScore", 1.5).put("offensive", false);
+        assertThrows(RuntimeException.class, () -> ReviewAnalysisEvents.parse(JSON, JSON.writeValueAsBytes(bad),
+                "review.analysis.completed", null, null));
+        assertFalse(JsonSchemaSubset.validate(schema("review-analyzed"), bad).isEmpty());
     }
 
     @Test

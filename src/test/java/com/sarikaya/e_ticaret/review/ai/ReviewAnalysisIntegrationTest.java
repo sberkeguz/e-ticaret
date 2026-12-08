@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,7 +50,7 @@ class ReviewAnalysisIntegrationTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
     /** application.properties review-ai.analysis.expected-model varsayılanı. */
-    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v6";
+    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v6+kufur-v1";
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;
@@ -151,16 +152,118 @@ class ReviewAnalysisIntegrationTest {
         assertEquals(1, summary().get("ratingCount").asInt()); // karar eski metne ait: yeniden sayılır
 
         handler.handle(new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), r, oldHash, 0.01, true,
-                0.99, true, List.of(), "test"));
+                0.99, true, List.of(), "test", null, false));
         assertEquals(1, summary().get("ratingCount").asInt()); // eski imzalı sonuç yok sayıldı
         decide(r, "MISMATCH", 409); // henüz incelenmedi
+    }
+
+    @Test
+    void offensiveResultPullsPublishedReviewIntoReview() throws Exception {
+        long clean = review(5, "Harika ürün, çok memnun kaldım.");
+        long bad = review(1, "Mal mısınız, iki kere yanlış ürün gönderdiniz.");
+        assertEquals(2, summary().get("ratingCount").asInt());
+
+        handler.handle(offensive(clean, 0.02, false));
+        handler.handle(offensive(bad, 0.97, true));
+
+        assertEquals("PUBLISHED", status(clean));
+        assertEquals("IN_REVIEW", status(bad));
+        assertEquals("AI_OFFENSIVE", reasons(bad));
+        assertEquals(0.97, jdbc.queryForObject("SELECT offensive_score FROM product_reviews WHERE id = ?", Double.class, bad));
+        assertEquals(1, summary().get("ratingCount").asInt()); // yayından çıkan yorum sayılmaz
+        assertEquals(1, list("").get("items").size());
+        assertEquals("AI_OFFENSIVE", pendingItem(bad).get("filterReasons").get(0).asString());
+
+        // Aynı sonuç yeniden gelirse sebep tekrar eklenmez.
+        handler.handle(offensive(bad, 0.97, true));
+        assertEquals("AI_OFFENSIVE", reasons(bad));
+    }
+
+    @Test
+    void adminApprovedVersionIsNotPulledAgainButEditIsCheckedAgain() throws Exception {
+        long r = review(5, "Ulan çok güzel ürün, sağ olun.");
+        handler.handle(offensive(r, 0.9, true));
+        assertEquals("IN_REVIEW", status(r));
+
+        JsonNode item = pendingItem(r);
+        api.expect(api.post("/api/admin/reviews/" + r + "/publish",
+                "{\"expectedUpdatedAt\":\"" + item.get("updatedAt").asString() + "\"}", admin), 200);
+        assertEquals("PUBLISHED", status(r));
+
+        handler.handle(offensive(r, 0.9, true)); // model değişince aynı metin yeniden analiz edilir
+        assertEquals("PUBLISHED", status(r)); // admin kararı korunur
+
+        // Sahibi düzenler (ör. hakaret ekler): yeni sürüm yine denetlenir.
+        jdbc.update("UPDATE product_reviews SET body = 'Satıcı tam bir mal.', updated_at = now() + interval '1 second' WHERE id = ?", r);
+        handler.handle(offensive(r, 0.95, true));
+        assertEquals("IN_REVIEW", status(r));
+    }
+
+    @Test
+    void authorCannotRepublishPulledReviewBySavingSameText() throws Exception {
+        long author = data.user("Yazan", "Kişi");
+        long r = data.review(product, author, 2, "a.q bu ne biçim paketleme, ürün darmadağın.", "PUBLISHED");
+        recompute();
+        handler.handle(offensive(r, 0.9, true));
+        assertEquals("IN_REVIEW", status(r));
+
+        // Aynı puan ve metin (yalnız görünen isim değişti): kelime listesi temiz bulsa da incelemede kalır.
+        api.expect(api.put("/api/reviews/" + r,
+                api.body(2, "a.q bu ne biçim paketleme, ürün darmadağın.", "INITIALS"), author), 200);
+        assertEquals("IN_REVIEW", status(r));
+        assertEquals("AI_OFFENSIVE", reasons(r));
+        assertEquals(0, summary().get("ratingCount").asInt());
+
+        // Metin değişirse yeni sürüm yayına girer; imza değiştiği için yeniden analiz edilir.
+        api.expect(api.put("/api/reviews/" + r,
+                api.body(2, "Paketleme kötüydü, ürün darmadağın geldi.", "INITIALS"), author), 200);
+        assertEquals("PUBLISHED", status(r));
+        assertNull(reasons(r));
+        assertTrue(!hash(r).equals(jdbc.queryForObject(
+                "SELECT analysis_input FROM product_reviews WHERE id = ?", String.class, r))); // yeniden istenecek
+    }
+
+    @Test
+    void pullClosesSummaryThatMayContainPulledText() {
+        long r = review(1, "Satıcı tam bir mal, mesajlara cevap vermiyor.");
+        jdbc.update("""
+                INSERT INTO product_review_summaries (product_id, summary_text, based_on_review_count, model_version,
+                                                      generated_at, source_content_version, request_id)
+                SELECT product_id, 'Özet metni.', 1, 'test', now(), greatest(content_version, 1), gen_random_uuid()
+                  FROM product_review_stats WHERE product_id = ?""", product);
+
+        handler.handle(offensive(r, 0.95, true));
+
+        assertEquals("IN_REVIEW", status(r));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "SELECT suppressed FROM product_review_summaries WHERE product_id = ?", Boolean.class, product));
+    }
+
+    @Test
+    void offensiveResultDoesNotTouchReviewsThatAreNotPublished() {
+        long r = data.review(product, data.user("Yazan", "Kişi"), 2, "Siktir edin böyle satışı.", "IN_REVIEW");
+        jdbc.update("UPDATE product_reviews SET filter_reasons = 'PROFANITY' WHERE id = ?", r);
+        handler.handle(offensive(r, 0.99, true));
+        assertEquals("IN_REVIEW", status(r));
+        assertEquals("PROFANITY", reasons(r)); // kelime listesinin sebebi kalır, yapay zekâ eklemez
+        long hidden = data.review(product, data.user("Yazan", "Kişi"), 2, "Gizli yorum metni burada.", "HIDDEN");
+        handler.handle(offensive(hidden, 0.99, true));
+        assertEquals("HIDDEN", status(hidden));
+    }
+
+    @Test
+    void olderServiceWithoutOffensiveFieldsLeavesScoreEmpty() throws Exception {
+        long r = review(4, "Güzel ürün, hızlı kargo.");
+        handler.handle(analyzed(r, false, false, List.of()));
+        assertEquals("PUBLISHED", status(r));
+        assertNull(jdbc.queryForObject("SELECT offensive_score FROM product_reviews WHERE id = ?", Double.class, r));
     }
 
     @Test
     void threeStarUsesOnlyMismatchModel() throws Exception {
         long r = review(3, "Mükemmel, kusursuz, harika.");
         handler.handle(new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), r, hash(r), null, false,
-                0.9, true, List.of(), "test"));
+                0.9, true, List.of(), "test", null, false));
         assertEquals("QUEUE", state(r));
         assertEquals(1, summary().get("ratingCount").asInt());
     }
@@ -401,7 +504,31 @@ class ReviewAnalysisIntegrationTest {
                                                   List<String> topicCodes, String model) {
         return new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), reviewId, hash(reviewId),
                 sentimentMismatch ? 0.95 : 0.05, sentimentMismatch, modelMismatch ? 0.9 : 0.1, modelMismatch,
-                topicCodes, model);
+                topicCodes, model, null, false);
+    }
+
+    /** Yalnız kötü içerik kararı olan analiz (çelişki yok, konu yok). */
+    private ReviewAnalysisEvent.Analyzed offensive(long reviewId, double score, boolean offensive) {
+        return new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), reviewId, hash(reviewId),
+                0.5, false, 0.1, false, List.of(), "test-v1", score, offensive);
+    }
+
+    /** Admin listesinde (incelemede bekleyenler) bu yorumun satırı. */
+    private JsonNode pendingItem(long reviewId) throws Exception {
+        for (JsonNode item : api.expect(api.get("/api/admin/reviews?status=IN_REVIEW&productId=" + product, admin), 200).get("items")) {
+            if (item.get("id").asLong() == reviewId) {
+                return item;
+            }
+        }
+        throw new AssertionError("incelemede bekleyenlerde yok: " + reviewId);
+    }
+
+    private String status(long reviewId) {
+        return jdbc.queryForObject("SELECT status FROM product_reviews WHERE id = ?", String.class, reviewId);
+    }
+
+    private String reasons(long reviewId) {
+        return jdbc.queryForObject("SELECT filter_reasons FROM product_reviews WHERE id = ?", String.class, reviewId);
     }
 
     private boolean rerunPending(long reviewId) {

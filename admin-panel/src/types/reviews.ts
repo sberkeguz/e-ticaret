@@ -108,7 +108,7 @@ export interface AdminReview {
      */
     nameDisplay?: NameDisplay;
     status: ReviewStatus;
-    /** Filtrenin yakaladığı sebep kodları (PROFANITY, LINK, CONTACT, REPEATED_CHARS, ALL_CAPS). */
+    /** Filtrenin yakaladığı sebep kodları (PROFANITY, LINK, CONTACT, REPEATED_CHARS, ALL_CAPS, AI_OFFENSIVE). */
     filterReasons: string[];
     rejectReason: RejectReason | null;
     hideNote: string | null;

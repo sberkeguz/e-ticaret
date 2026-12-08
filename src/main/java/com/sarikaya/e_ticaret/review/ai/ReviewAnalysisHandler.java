@@ -34,13 +34,15 @@ public class ReviewAnalysisHandler {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ReviewStatsService stats;
+    private final ReviewSummaries summaries;
     /** Yeniden inceleme işaretini kaldıran model sürümü (review-ai-service VERSION). Boşsa her sonuç kaldırır. */
     private final String expectedModel;
 
-    public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats,
+    public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats, ReviewSummaries summaries,
                                  @Value("${review-ai.analysis.expected-model:}") String expectedModel) {
         this.jdbc = jdbc;
         this.stats = stats;
+        this.summaries = summaries;
         this.expectedModel = expectedModel.strip();
     }
 
@@ -90,10 +92,12 @@ public class ReviewAnalysisHandler {
                    SET analysis_input = :input, analyzed_at = now(), analysis_model = :model,
                        analysis_rerun_since = CASE WHEN :expected = '' OR :model = :expected THEN NULL
                                                    ELSE analysis_rerun_since END,
-                       mismatch_state = :state, mismatch_score = :score, sentiment_positive = :sentiment
+                       mismatch_state = :state, mismatch_score = :score, sentiment_positive = :sentiment,
+                       offensive_score = :offensive
                  WHERE id = :id""", p.addValue("input", e.inputHash()).addValue("model", e.modelVersion()).addValue("expected", expectedModel)
                 .addValue("state", state).addValue("score", e.mismatchScore())
-                .addValue("sentiment", e.sentimentPositive()));
+                .addValue("sentiment", e.sentimentPositive()).addValue("offensive", e.offensiveScore()));
+        boolean pulled = e.offensive() && pullOffensive(p);
         if (!e.inputHash().equals(r.get("topics_fixed_input"))) {
             // Model konuları ve eski metne ait admin düzeltmeleri yenilenir; onaylanmış yapay zekâ konularının
             // (keşif) bağları korunur.
@@ -114,6 +118,33 @@ public class ReviewAnalysisHandler {
             }
         }
         stats.recompute(productId);
+        if (pulled) {
+            // Admin gizlemesindeki gibi: çekilen metni içerebilecek yapay zekâ özeti aynı transaction'da kapatılır.
+            summaries.suppressAfterHide(productId);
+        }
+    }
+
+    /**
+     * Kötü içerik modeli şüphelendi: yayındaki yorum incelemeye (IN_REVIEW) çekilir, sebep AI_OFFENSIVE eklenir (sahip
+     * kararı 2026-12-08: yorum hemen yayına girer, kelime listesinin kaçırdığını yapay zekâ geri çeker; silme ya da ret
+     * yok, son söz admindedir). Admin bu sürümü kendisi yayımladıysa (onay ya da gizlemeyi geri alma:
+     * moderated_at >= updated_at) yeniden çekilmez; sahibi sonra düzenlerse updated_at ilerler ve yeni metin yine
+     * denetlenir. updated_at değişir: admin ekranındaki sürüm kontrolü (409) eski görünümle karar verilmesini engeller.
+     * Çağıran ürün sayı satırını ve yorumu kilitlemiştir; sayılar en sonda yeniden hesaplanır.
+     */
+    private boolean pullOffensive(MapSqlParameterSource p) {
+        int pulled = jdbc.update("""
+                UPDATE product_reviews
+                   SET status = 'IN_REVIEW', updated_at = now(),
+                       filter_reasons = CASE WHEN coalesce(filter_reasons, '') = '' THEN 'AI_OFFENSIVE'
+                                             WHEN filter_reasons LIKE '%AI_OFFENSIVE%' THEN filter_reasons
+                                             ELSE filter_reasons || ',AI_OFFENSIVE' END
+                 WHERE id = :id AND status = 'PUBLISHED'
+                   AND NOT (moderated_at IS NOT NULL AND moderated_at >= updated_at)""", p);
+        if (pulled > 0) {
+            log.info("Yorum {} kötü içerik şüphesiyle incelemeye çekildi", p.getValue("id"));
+        }
+        return pulled > 0;
     }
 
     private void proposed(ReviewAnalysisEvent.TopicsProposed e) {

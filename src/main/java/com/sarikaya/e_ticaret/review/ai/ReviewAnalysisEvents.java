@@ -123,8 +123,16 @@ public final class ReviewAnalysisEvents {
         if (new HashSet<>(topics).size() != topics.size()) {
             throw invalid("topics tekrar içeriyor");
         }
+        // Kötü içerik alanları isteğe bağlı (eski servis sürümü göndermez); ikisi birlikte gelir.
+        JsonNode offensiveNode = data.get("offensiveScore");
+        Double offensiveScore = offensiveNode == null || offensiveNode.isNull() ? null : probability(data, "offensiveScore");
+        boolean offensive = data.has("offensive") && !data.get("offensive").isNull() && bool(data, "offensive");
+        if (offensiveScore == null && offensive) {
+            throw invalid("kötü içerik puanı yokken offensive true");
+        }
         return new ReviewAnalysisEvent.Analyzed(messageId, reviewId, inputHash, sentimentPositive, sentimentMismatch,
-                mismatchScore, modelMismatch, List.copyOf(topics), matching(data, "modelVersion", MODEL_VERSION));
+                mismatchScore, modelMismatch, List.copyOf(topics), matching(data, "modelVersion", MODEL_VERSION),
+                offensiveScore, offensive);
     }
 
     private static ReviewAnalysisEvent.TopicsProposed proposed(String messageId, JsonNode data) {

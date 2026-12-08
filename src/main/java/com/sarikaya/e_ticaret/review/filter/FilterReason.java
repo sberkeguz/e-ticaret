@@ -11,7 +11,9 @@ public enum FilterReason {
     LINK(RejectReason.LINK),
     CONTACT(RejectReason.CONTACT),
     REPEATED_CHARS(RejectReason.FORMAT),
-    ALL_CAPS(RejectReason.FORMAT);
+    ALL_CAPS(RejectReason.FORMAT),
+    /** Kelime listesi değil, kötü içerik modeli (review-ai-service) yakaladı; yayındaki yorum incelemeye çekildi. */
+    AI_OFFENSIVE(RejectReason.INAPPROPRIATE);
 
     private final RejectReason rejectReason;
 

@@ -230,7 +230,7 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
-- Modeller `MODEL_DIR` altında: `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
+- Modeller `MODEL_DIR` altında: `kufur-berturk-v1` (aşağıda), `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
   (`mismatchScore`), `konu-berturk-v6` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme")
   (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v6/sonuc.json`'da;
   kuyruk eşikleri `app/analyze.py`'de: `mismatchScore ≥ 0.65` → `modelMismatch`, metnin yıldıza ters olasılığı
@@ -240,6 +240,18 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   üzerinde yakalama ≥ %95 olan en küçük kuyruk olarak seçildi (`esik_son.py`; aynı kümede %95.3, iyimser).
   Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da yorum başına 1 iş parçacığıyla (compose) ~195 ms, 2 ile ~110 ms; bellek ~1.7 GB. `sentimentPositive` yalnız
   "olumlu" sınıfının olasılığıdır; karışık yorumda düşük çıkabilir.
+- Kötü içerik modeli `kufur-berturk-v1` (2 sınıf, sahip kararları 2026-12-08): küfür, hakaret, nefret söylemi,
+  tehdit, cinsel içerik → `offensiveScore` (0..1) ve eşiği geçince `offensive: true`. Eşik `kufur-berturk-v1/sonuc.json`
+  "esik" (valid'de kötülerin ≥ %95'i). Sert ama hakaretsiz şikâyet ("berbat ürün") kötü sayılmaz. Backend yayındaki
+  yorumu incelemeye (IN_REVIEW, sebep `AI_OFFENSIVE`) çeker; silme ya da ret yok, admin onayladığı sürüm yeniden
+  çekilmez. Kelime listesi ilk kontrol olarak kalır; listenin durdurduğu yorum admin onaylayana kadar analiz edilmez.
+  Eğitim: `ai-egitim/kod/kufur/` (veri: OffensEval-TR 2020, CC-BY 2.0, Çöltekin LREC 2020; ürün yorumları;
+  sentetik ve elle yazılmış zor örnekler). Alanlar isteğe bağlıdır: eski servis sürümünün sonucu da okunur.
+  Sınav (eşik 0.148): canlı 300 test yorumu %92 yakalama / %0 yanlış alarm; görülmemiş 5000 temiz yorum %0.22
+  yanlış alarm; elle yazılmış zor set %82 yakalama / %4 yanlış alarm (zayıf: nefret söylemi, örtük cinsel ima).
+  Eşik, eğitimle aynı şablonlardan üretilen sentetik valid'den seçildi: iyimser olabilir. Canlıda ilk haftalarda
+  AI_OFFENSIVE oranı ve admin'in "yayımla" dediği (yanlış alarm) oranı izlenmeli. Aynı metinle yeniden kaydedilen
+  çekilmiş yorum incelemede kalır (ReviewService.apply); metin değişirse yeniden analiz edilir.
 - Model değişince eski yorumlar bir kez yeniden incelenir: migration `analysis_rerun_since` işaretini koyar (V33),
   backend işaretli yorumları yeniden ister, işaret yalnız `review-ai.analysis.expected-model`
   (`REVIEW_AI_EXPECTED_MODEL`, bu servisin `VERSION`'ı) sonucu gelince kalkar. Dağıtım sırası: önce modeller

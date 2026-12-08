@@ -10,10 +10,12 @@ public sealed interface ReviewAnalysisEvent {
      * Yorumun analizi. sentimentPositive duygu modelinin "olumlu" olasılığı (3 yıldızda duygu modeli çalışmaz: null).
      * sentimentMismatch: duygu modeline göre çelişki (1-2 yıldıza olumlu, 4-5 yıldıza olumsuz metin).
      * modelMismatch: çelişki modelinin kararı (servis kendi eşiğiyle verir). topics: konu kodları.
+     * offensiveScore: kötü içerik (küfür, hakaret, nefret, tehdit, cinsel) modelinin olasılığı; offensive: servisin
+     * kendi eşiğiyle kararı. Kötü içerik modeli olmayan eski servis sürümü göndermez: null / false.
      */
     record Analyzed(String messageId, long reviewId, String inputHash, Double sentimentPositive,
                     boolean sentimentMismatch, double mismatchScore, boolean modelMismatch, List<String> topics,
-                    String modelVersion) implements ReviewAnalysisEvent {
+                    String modelVersion, Double offensiveScore, boolean offensive) implements ReviewAnalysisEvent {
     }
 
     /** Analiz kalıcı olarak yapılamadı (ör. metin okunamadı). İstek süresi dolunca yeniden gönderilir. */

@@ -27,7 +27,7 @@ def analyze_cmd(**over):
 
 
 class FakeModels:
-    version = "duygu-v2b+celiski-v7+konu-v6"
+    version = "duygu-v2b+celiski-v7+konu-v6+kufur-v1"
 
     def __init__(self, fail=False):
         self.fail = fail
@@ -36,7 +36,8 @@ class FakeModels:
         if self.fail:
             raise RuntimeError("x")
         return {"sentimentPositive": None if rating == 3 else 0.2, "sentimentMismatch": rating >= 4,
-                "mismatchScore": 0.9, "modelMismatch": True, "topics": ["KAL"]}
+                "mismatchScore": 0.9, "modelMismatch": True, "topics": ["KAL"],
+                "offensiveScore": 0.97 if "salak" in text else 0.01, "offensive": "salak" in text}
 
 
 def run(cmd, models=None):
@@ -53,6 +54,11 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(ev["data"]["reviewId"], 7)
         self.assertEqual(ev["data"]["topics"], ["KAL"])
         self.assertNotIn("text", ev["data"])
+        self.assertEqual((ev["data"]["offensiveScore"], ev["data"]["offensive"]), (0.01, False))
+
+    def test_offensive_result_is_passed_through(self):
+        [(ev, _)] = run(analyze_cmd(text="salak satıcı"))
+        self.assertEqual((ev["data"]["offensiveScore"], ev["data"]["offensive"]), (0.97, True))
 
     def test_model_error_publishes_failed(self):
         [(ev, key)] = run(analyze_cmd(), FakeModels(fail=True))

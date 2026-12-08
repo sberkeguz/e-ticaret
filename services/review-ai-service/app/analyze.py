@@ -6,6 +6,8 @@ Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
                       karışık yorum ("güzel ama kamerası kötü") ters sayılmaz.
   celiski-berturk-v7  2 sınıf, girdi çifti ("{y} yıldız", metin); P(çelişki) = mismatchScore,
                       MISMATCH_THRESHOLD ile karşılaştırılır.
+  kufur-berturk-v1    2 sınıf (0 temiz, 1 kötü: küfür, hakaret, nefret, tehdit, cinsel); softmax[1] = offensiveScore,
+                      eşik sonuc.json "esik" (valid'de kötülerin >= %95'i). Yıldızdan bağımsız, yalnız metin.
   konu-berturk-v6     çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
                       sıra ve konu başına eşik sonuc.json "konular" / "esik"
 Hepsi aynı temel modelden (dbmdz/bert-base-turkish-cased): sözlük ortak.
@@ -28,8 +30,9 @@ MAX_LEN = 160  # eğitimle aynı
 SENTIMENT = "duygu-berturk-v2b"
 MISMATCH = ("celiski-berturk-v7",)
 TOPIC = "konu-berturk-v6"
-NAMES = (SENTIMENT, *MISMATCH, TOPIC)
-VERSION = "duygu-v2b+celiski-v7+konu-v6"
+OFFENSIVE = "kufur-berturk-v1"
+NAMES = (SENTIMENT, *MISMATCH, TOPIC, OFFENSIVE)
+VERSION = "duygu-v2b+celiski-v7+konu-v6+kufur-v1"
 MISMATCH_THRESHOLD = 0.65
 SENTIMENT_THRESHOLD = 0.35
 
@@ -45,6 +48,12 @@ class Models:
         self.sentiment = self._load(root / SENTIMENT)
         self.mismatch = [self._load(root / n) for n in MISMATCH]
         self.topic = self._load(root / TOPIC)
+        self.offensive = self._load(root / OFFENSIVE)
+        if self.offensive.config.num_labels != 2:
+            raise ValueError("kötü içerik modeli 2 sınıflı olmalı (temiz/kötü)")
+        self.offensive_threshold = float(json.loads((root / OFFENSIVE / "sonuc.json").read_text("utf-8"))["esik"])
+        if not 0 < self.offensive_threshold < 1:
+            raise ValueError("kötü içerik eşiği 0..1 arasında olmalı")
         self.mismatch_threshold = MISMATCH_THRESHOLD
         self.sentiment_threshold = SENTIMENT_THRESHOLD
         if self.sentiment.config.num_labels != 3:
@@ -84,11 +93,14 @@ class Models:
             sentiment_mismatch = opposite >= self.sentiment_threshold
         probs = self.topic(**plain).logits.sigmoid()[0].tolist()
         topics = [c for c, p, e in zip(self.topic_codes, probs, self.topic_thresholds) if p >= e]
+        offensive = float(self.offensive(**plain).logits.softmax(-1)[0, 1])
         return {"sentimentPositive": None if positive is None else round(positive, 6),
                 "sentimentMismatch": bool(sentiment_mismatch),
                 "mismatchScore": round(mismatch_score, 6),
                 "modelMismatch": mismatch_score >= self.mismatch_threshold,
-                "topics": topics}
+                "topics": topics,
+                "offensiveScore": round(offensive, 6),
+                "offensive": offensive >= self.offensive_threshold}
 
     def embed(self, texts, batch=32):
         """Konu modelinin gövdesinden ortalama havuzlanmış, birim uzunluklu vektörler (konu keşfi için).

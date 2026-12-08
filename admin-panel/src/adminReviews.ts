@@ -17,6 +17,7 @@ const FILTER_REASON_LABELS: Record<string, string> = {
     CONTACT: "kişisel iletişim bilgisi içeriyor",
     REPEATED_CHARS: "art arda tekrar eden karakter",
     ALL_CAPS: "tamamı büyük harf",
+    AI_OFFENSIVE: "yapay zekâ: kötü içerik şüphesi",
 };
 
 export const filterReasonLabel = (code: string): string => FILTER_REASON_LABELS[code] ?? "diğer";

@@ -83,6 +83,19 @@
         "modelVersion": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._:+-]{1,100}$"
+        },
+        "offensiveScore": {
+          "description": "İsteğe bağlı (kufur-v1 ile eklendi). Kötü içerik (küfür, hakaret, nefret, tehdit, cinsel) modelinin olasılığı. Yoksa ya da null ise backend kötü içerik kararı uygulamaz.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "offensive": {
+          "description": "İsteğe bağlı. offensiveScore servis eşiğini geçti: backend yayındaki yorumu incelemeye çeker. offensiveScore null iken true olamaz.",
+          "type": "boolean"
         }
       }
     }
