@@ -67,6 +67,8 @@ export interface MockState {
     registrations: { username: string }[];
     /** Misafir siparişlerinin gizli takip anahtarları (sipariş numarası → anahtar). */
     guestTokens: Record<number, string>;
+    /** GET /api/admin/products sorgu metinleri (sayfa, arama, stok). */
+    adminProductRequests: string[];
     unknown: string[];
 }
 
@@ -134,6 +136,7 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         guestRequestsWithToken: [],
         registrations: [],
         guestTokens: {},
+        adminProductRequests: [],
         unknown: [],
         ...overrides,
     };
@@ -375,6 +378,29 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
             return updated
                 ? json(route, updated, 202)
                 : json(route, { status: 404, code: "RESOURCE_NOT_FOUND", message: "Sipariş bulunamadı." }, 404);
+        }
+
+        if (path === "/api/admin/products" && method === "GET") {
+            state.adminProductRequests.push(url.search);
+            const q = (url.searchParams.get("q") ?? "").toLocaleLowerCase("tr-TR");
+            const stock = url.searchParams.get("stock") ?? "all";
+            const page = Number(url.searchParams.get("page") ?? 0);
+            const size = Number(url.searchParams.get("size") ?? 20);
+            const matching = state.products.filter((item) => !q || [item.name, item.brandName, ...item.categoryNames]
+                .some((text) => (text ?? "").toLocaleLowerCase("tr-TR").includes(q))).sort((a, b) => b.id - a.id);
+            const byStock = (key: string) => matching.filter((item) => key === "in" ? item.stock > 0
+                : key === "low" ? item.stock < 5 : key === "out" ? item.stock <= 0 : true);
+            const found = byStock(stock);
+            return json(route, {
+                items: found.slice(page * size, (page + 1) * size), page, size, totalItems: found.length,
+                totalPages: Math.ceil(found.length / size),
+                counts: { all: matching.length, inStock: byStock("in").length, lowStock: byStock("low").length, outOfStock: byStock("out").length },
+            });
+        }
+        if ((match = path.match(/^\/api\/admin\/products\/(\d+)$/)) && method === "DELETE") {
+            const id = Number(match[1]);
+            state.products = state.products.filter((item) => item.id !== id);
+            return route.fulfill({ status: 204 });
         }
 
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;

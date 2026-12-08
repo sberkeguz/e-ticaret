@@ -340,3 +340,13 @@ export interface DeadLetter {
     failedAt: string | null;
     retries: number;
 }
+
+/** GET /api/admin/products: sayfalı yönetici listesi. Sayılar arama metnine uyan ürünlerdir (stok süzgecinden bağımsız). */
+export interface AdminProductPage {
+    items: ProductResponse[];
+    page: number;
+    size: number;
+    totalItems: number;
+    totalPages: number;
+    counts: { all: number; inStock: number; lowStock: number; outOfStock: number };
+}

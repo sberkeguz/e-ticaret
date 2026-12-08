@@ -11,6 +11,7 @@ import com.sarikaya.e_ticaret.review.repository.ProductReviewStatsRepository;
 import com.sarikaya.e_ticaret.product.entity.Product;
 import com.sarikaya.e_ticaret.product.repository.ProductRepository;
 import com.sarikaya.e_ticaret.product.dto.ProductPageResponse;
+import com.sarikaya.e_ticaret.product.dto.AdminProductPageResponse;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -63,6 +64,23 @@ public class ProductService {
     }
 
     private static final int MAX_PAGE_SIZE = 60;
+    /** Çok büyük sayfa numarası (ör. 2147483647) veritabanı sınırını aşmasın; 60 × 100000 ürün yeter. */
+    private static final int MAX_ADMIN_PAGE = 100_000;
+
+    /** Yönetici listesi: arama ve stok süzgeci veritabanında, sayfa sayfa (en fazla 60'ar), en yeni ürün önce. */
+    @Transactional(readOnly = true)
+    public AdminProductPageResponse adminSearch(AdminProductSearch search, int page, int size) {
+        var found = productRepository.findAll(search.toSpecification(),
+                PageRequest.of(Math.clamp(page, 0, MAX_ADMIN_PAGE), Math.clamp(size, 1, MAX_PAGE_SIZE),
+                        Sort.by(Sort.Direction.DESC, "id")));
+        var counts = new AdminProductPageResponse.Counts(
+                productRepository.count(search.withStock(null).toSpecification()),
+                productRepository.count(search.withStock("in").toSpecification()),
+                productRepository.count(search.withStock("low").toSpecification()),
+                productRepository.count(search.withStock("out").toSpecification()));
+        return new AdminProductPageResponse(withRatings(found.getContent()),
+                found.getNumber(), found.getSize(), found.getTotalElements(), found.getTotalPages(), counts);
+    }
 
     @Transactional(readOnly = true)
     public ProductResponse getActive(Long id, boolean includeTestProducts) {

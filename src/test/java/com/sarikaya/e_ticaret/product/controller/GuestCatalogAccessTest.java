@@ -21,6 +21,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -123,6 +124,18 @@ class GuestCatalogAccessTest {
         assertRejected(get("/api/profile"));
         assertRejected(get("/api/admin/products"));
         assertRejected(get("/api/admin/orders"));
+    }
+
+    /** Yönetici ürün listesi (sayfalı) yalnız ADMIN'e açık; müşteri 403 alır, test ürünü yöneticiye görünür. */
+    @Test
+    void adminProductListIsAdminOnly() throws Exception {
+        mvc.perform(get("/api/admin/products").with(user("musteri").roles("USER")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/products").param("q", marker).with(user("yonetici").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalItems").value(2))
+                .andExpect(jsonPath("$.counts.all").value(2))
+                .andExpect(jsonPath("$.items[0].name").value(marker + " test"));
     }
 
     /** Misafir alışverişi: ödeme ekranındaki "ödemeler alınamıyor" bandı misafire de açık (yalnız açık/kapalı). */
