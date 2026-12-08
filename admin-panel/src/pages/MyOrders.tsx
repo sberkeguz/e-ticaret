@@ -5,6 +5,7 @@ import { apiFetch } from "../api";
 import { guestFetch } from "../guestOrders";
 import StoreHeader from "../components/StoreHeader";
 import CustomerShipmentInfo from "../components/CustomerShipmentInfo";
+import OrderReturns from "../components/OrderReturns";
 import { clearRemoved } from "../cart";
 import { OrderReviewLink } from "../components/reviews";
 
@@ -95,6 +96,8 @@ export function OrderDetails({ orderId, guestToken }: { orderId: number; guestTo
                 {detail.neighborhood} Mah. {detail.address}<br />
                 {detail.district} / {detail.city}
             </p>
+
+            <OrderReturns orderId={detail.id} guestToken={guestToken} delivered={detail.orderStatus === "DELIVERED"} />
         </div>
     );
 }

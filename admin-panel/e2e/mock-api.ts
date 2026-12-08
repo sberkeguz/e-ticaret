@@ -3,6 +3,7 @@ import type {
     AdminOrderResponse, CartItemResponse, OrderResponse, OrderStatus, PaymentResult, ProductResponse, ProfileResponse, Role,
 } from "../src/types/api";
 import { handleReviewRoute, newReviewMock, type ReviewMock } from "./mock-reviews";
+import { handleReturnRoute, newReturnsMock, type ReturnsMock } from "./mock-returns";
 
 /** Sahte backend'in vereceği tek cevap. `body` metinse JSON olmayan (HTML) cevap gider. */
 export interface MockAnswer { status: number; body: unknown }
@@ -49,6 +50,8 @@ export interface MockState {
     statusPatches: { id: number; status: OrderStatus }[];
     /** Ürün yorumları (e2e/mock-reviews.ts). */
     reviews: ReviewMock;
+    /** İade talepleri (e2e/mock-returns.ts). */
+    returns: ReturnsMock;
     /** Misafir: tarayıcıda oturum yok, yenileme reddedilir; POST /api/auth/login oturumu açar. */
     guest: boolean;
     /** Oturum düşmüş: tarayıcı girişli sanır ama yenileme reddedilir (yeniden giriş gerekir). */
@@ -124,6 +127,7 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         statusPatchAnswers: [],
         statusPatches: [],
         reviews: newReviewMock(),
+        returns: newReturnsMock(),
         guest: false,
         refreshFails: false,
         tokenExpired: false,
@@ -185,6 +189,18 @@ const isPublic = (method: string, path: string): boolean => path.startsWith("/ap
     || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path))
     || path.startsWith("/api/guest/")
     || (method === "GET" && path === "/api/payments/availability");
+
+/** Sipariş detayı (GET .../details): teslim edilmişse ödenmiş sayılır. */
+const orderDetail = (found: OrderResponse) => {
+    const paid = found.status !== "PAYMENT_PENDING" && found.status !== "CANCELLED";
+    return {
+        id: found.id, createdAt: found.createdAt, orderStatus: found.status, paymentStatus: paid ? "PAID" : "PENDING",
+        total: found.total, paidAmount: paid ? found.total : 0,
+        firstName: found.firstName, lastName: found.lastName, phone: found.phone, city: found.city,
+        district: found.district, neighborhood: found.neighborhood, address: found.address,
+        items: found.items.map((item) => ({ ...item, brand: null, lineTotal: item.price * item.quantity })),
+    };
+};
 
 /** Misafir siparişinin sahte takip anahtarı (gerçeği gibi 43 karakter, URL'de güvenli). */
 export const guestToken = (orderId: number): string => `t${orderId}`.padEnd(43, "x");
@@ -312,12 +328,12 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
                 state.orders = state.orders.map((item) => (item.id === id ? { ...item, status: "CANCELLED" } : item));
                 return route.fulfill({ status: 204 });
             }
-            return json(route, {
-                id, createdAt: found.createdAt, status: found.status, paymentStatus: "PENDING", total: found.total, paidAmount: 0,
-                firstName: found.firstName, lastName: found.lastName, phone: found.phone, city: found.city,
-                district: found.district, neighborhood: found.neighborhood, address: found.address,
-                items: found.items.map((item) => ({ ...item, brand: null, lineTotal: item.price * item.quantity })),
-            });
+            return json(route, orderDetail(found));
+        }
+        if ((match = path.match(/^\/api\/orders\/(\d+)\/details$/))) {
+            const found = state.orders.find((item) => item.id === Number(match![1]));
+            return found ? json(route, orderDetail(found))
+                : json(route, { status: 404, code: "RESOURCE_NOT_FOUND", message: "Sipariş bulunamadı." }, 404);
         }
         if ((match = path.match(/^\/api\/payments\/orders\/(\d+)\/cancel$/))) {
             const id = Number(match[1]);
@@ -362,6 +378,12 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
         }
 
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
+        if (await handleReturnRoute(route, state.returns, { method, path, url, body }, (id, guest) => {
+            const found = state.orders.find((item) => item.id === id);
+            if (!found) return undefined;
+            if (!guest) return found.username ? found : undefined;
+            return state.guestTokens[id] && request.headers()["x-order-token"] === state.guestTokens[id] ? found : undefined;
+        })) return;
 
         state.unknown.push(`${method} ${path}`);
         return json(route, { status: 404, code: "NOT_FOUND", message: "Testte tanımsız istek" }, 404);
