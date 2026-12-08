@@ -34,7 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,7 +41,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
-/** İade talebi uçtan uca (gerçek veritabanı): uygunluk, 14 gün, adet sınırı, erişim, misafir, admin kararları. */
+/**
+ * İade talebi uçtan uca (gerçek veritabanı): uygunluk, 14 gün, adet sınırı, erişim, misafir, admin kararları.
+ * Not: istekler with(csrf()) KULLANMAZ. Bu uçlar CSRF istemez (yalnız çerezli yenile/çıkış ister); csrf()
+ * ise paylaşılan test bağlamındaki CsrfFilter'ın deposunu kalıcı olarak değiştirir ve sonra çalışan
+ * AuthCsrfTest gibi testlerde girişin XSRF-TOKEN çerezi kaybolur.
+ */
 @IntegrationTest
 class ReturnRequestIntegrationTest {
     @Autowired private WebApplicationContext context;
@@ -122,7 +126,7 @@ class ReturnRequestIntegrationTest {
     }
 
     private MockHttpServletRequestBuilder create(long orderId, String body) {
-        return post("/api/orders/{id}/returns", orderId).with(csrf()).with(user(customer))
+        return post("/api/orders/{id}/returns", orderId).with(user(customer))
                 .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
@@ -166,7 +170,7 @@ class ReturnRequestIntegrationTest {
 
         // Reddedilen talep adedi geri açar.
         JsonNode b = read(perform(create(orderId, body("B ürünü kırık geldi", items.get(1), 1))).andExpect(status().isCreated()));
-        perform(post("/api/admin/returns/{id}", b.get("id").asLong()).with(csrf()).with(user(admin))
+        perform(post("/api/admin/returns/{id}", b.get("id").asLong()).with(user(admin))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"REJECT\",\"note\":\"Fotoğraf gerekli\"}"))
                 .andExpect(status().isOk());
         info = read(perform(get("/api/orders/{id}/returns", orderId).with(user(customer))));
@@ -195,7 +199,7 @@ class ReturnRequestIntegrationTest {
     void othersAndAnonymousCannotSeeOrRequest() throws Exception {
         long orderId = deliveredOrder(1);
         perform(get("/api/orders/{id}/returns", orderId).with(user(other))).andExpect(status().isNotFound());
-        perform(post("/api/orders/{id}/returns", orderId).with(csrf()).with(user(other))
+        perform(post("/api/orders/{id}/returns", orderId).with(user(other))
                 .contentType(MediaType.APPLICATION_JSON).content(body("Benim değil ama", itemIds(orderId).get(0), 1)))
                 .andExpect(status().isNotFound());
         int status = perform(get("/api/orders/{id}/returns", orderId)).andReturn().getResponse().getStatus();
@@ -218,7 +222,7 @@ class ReturnRequestIntegrationTest {
         JsonNode info = read(perform(get("/api/guest/orders/{id}/returns", orderId).header("X-Order-Token", token))
                 .andExpect(status().isOk()));
         assertTrue(info.get("canRequest").asBoolean());
-        perform(post("/api/guest/orders/{id}/returns", orderId).with(csrf()).header("X-Order-Token", token)
+        perform(post("/api/guest/orders/{id}/returns", orderId).header("X-Order-Token", token)
                 .contentType(MediaType.APPLICATION_JSON).content(body("Misafir iadesi", item, 1)))
                 .andExpect(status().isCreated());
     }
@@ -256,7 +260,7 @@ class ReturnRequestIntegrationTest {
     }
 
     private ResultActions decide(long id, String body) throws Exception {
-        return perform(post("/api/admin/returns/{id}", id).with(csrf()).with(user(admin))
+        return perform(post("/api/admin/returns/{id}", id).with(user(admin))
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
