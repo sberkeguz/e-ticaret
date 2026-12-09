@@ -8,6 +8,8 @@ import com.sarikaya.e_ticaret.review.entity.RejectReason;
  */
 public enum FilterReason {
     PROFANITY(RejectReason.INAPPROPRIATE),
+    /** "Kesin küfür" işaretli kelime: yorum yöneticiye sorulmadan reddedilir (sahip kararı 2026-12-09). */
+    PROFANITY_SEVERE(RejectReason.INAPPROPRIATE),
     LINK(RejectReason.LINK),
     CONTACT(RejectReason.CONTACT),
     REPEATED_CHARS(RejectReason.FORMAT),

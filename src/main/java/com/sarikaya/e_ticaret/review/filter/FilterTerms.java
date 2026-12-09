@@ -1,45 +1,64 @@
 package com.sarikaya.e_ticaret.review.filter;
 
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Yasaklı kelime listesinin eşleştirmeye hazır, değişmez hali. Kelimeler
  * {@link TextNormalizer#normalizeTerm(String, MatchType)} ile normalleştirilir; tek kelime olamayan (null
- * dönen) kayıtlar atlanır.
+ * dönen) kayıtlar atlanır. "Kesin küfür" (severe) işaretli kelime yorumu yöneticiye sormadan reddettirir
+ * (sahip kararı 2026-12-09); diğerleri incelemeye düşürür.
  */
 public final class FilterTerms {
-    public record Term(String term, MatchType matchType) {
+    public record Term(String term, MatchType matchType, boolean severe) {
+        public Term(String term, MatchType matchType) {
+            this(term, matchType, false);
+        }
     }
 
-    private final Set<String> words;
-    private final List<String> prefixes;
-    private final Set<String> exactWords;
+    /** Bir kelimenin eşleşme sonucu; SEVERE &gt; MILD &gt; NONE. */
+    public enum Hit {
+        NONE, MILD, SEVERE;
 
-    private FilterTerms(Set<String> words, List<String> prefixes, Set<String> exactWords) {
+        Hit max(Hit other) {
+            return other.ordinal() > ordinal() ? other : this;
+        }
+    }
+
+    private record Prefix(String prefix, boolean severe) {
+    }
+
+    private final Map<String, Boolean> words;
+    private final List<Prefix> prefixes;
+    private final Map<String, Boolean> exactWords;
+
+    private FilterTerms(Map<String, Boolean> words, List<Prefix> prefixes, Map<String, Boolean> exactWords) {
         this.words = words;
         this.prefixes = prefixes;
         this.exactWords = exactWords;
     }
 
     public static FilterTerms of(Collection<Term> terms) {
-        Set<String> words = new HashSet<>();
-        Set<String> prefixes = new HashSet<>();
-        Set<String> exactWords = new HashSet<>();
+        Map<String, Boolean> words = new HashMap<>();
+        Map<String, Boolean> prefixes = new HashMap<>();
+        Map<String, Boolean> exactWords = new HashMap<>();
         for (Term term : terms) {
             String normalized = TextNormalizer.normalizeTerm(term.term(), term.matchType());
             if (normalized == null) {
                 continue;
             }
-            switch (term.matchType()) {
-                case WORD -> words.add(normalized);
-                case PREFIX -> prefixes.add(normalized);
-                case EXACT -> exactWords.add(normalized);
-            }
+            Map<String, Boolean> target = switch (term.matchType()) {
+                case WORD -> words;
+                case PREFIX -> prefixes;
+                case EXACT -> exactWords;
+            };
+            target.merge(normalized, term.severe(), Boolean::logicalOr);
         }
-        return new FilterTerms(Set.copyOf(words), List.copyOf(prefixes), Set.copyOf(exactWords));
+        return new FilterTerms(Map.copyOf(words),
+                prefixes.entrySet().stream().map(e -> new Prefix(e.getKey(), e.getValue())).toList(),
+                Map.copyOf(exactWords));
     }
 
     public int size() {
@@ -48,23 +67,44 @@ public final class FilterTerms {
 
     /** WORD ve PREFIX terimleri; token {@link TextNormalizer#forWords} biçiminde tek bir kelime olmalıdır. */
     public boolean matchesToken(String token) {
-        if (words.contains(token)) {
-            return true;
+        return hitToken(token) != Hit.NONE;
+    }
+
+    /** {@link #matchesToken} gibi; eşleşen en ağır kelimenin seviyesini döner. */
+    public Hit hitToken(String token) {
+        Hit hit = level(words.get(token));
+        if (hit == Hit.SEVERE) {
+            return hit;
         }
-        for (String prefix : prefixes) {
-            if (token.startsWith(prefix)) {
-                return true;
+        for (Prefix prefix : prefixes) {
+            if (token.startsWith(prefix.prefix())) {
+                hit = hit.max(level(prefix.severe()));
+                if (hit == Hit.SEVERE) {
+                    return hit;
+                }
             }
         }
-        return false;
+        return hit;
     }
 
     /** EXACT terimleri; token {@link TextNormalizer#forExactWords} biçiminde tek bir kelime olmalıdır. */
     public boolean matchesExactToken(String token) {
-        return exactWords.contains(token);
+        return exactWords.containsKey(token);
+    }
+
+    /** {@link #matchesExactToken} gibi; seviyeyi döner. */
+    public Hit hitExactToken(String token) {
+        return level(exactWords.get(token));
     }
 
     boolean hasExactWords() {
         return !exactWords.isEmpty();
+    }
+
+    private static Hit level(Boolean severe) {
+        if (severe == null) {
+            return Hit.NONE;
+        }
+        return severe ? Hit.SEVERE : Hit.MILD;
     }
 }

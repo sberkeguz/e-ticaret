@@ -1,9 +1,11 @@
 package com.sarikaya.e_ticaret.review.controller;
 
+import com.sarikaya.e_ticaret.review.ReviewException;
 import com.sarikaya.e_ticaret.review.dto.admin.AdminReviewItem;
 import com.sarikaya.e_ticaret.review.dto.admin.AdminReviewPage;
 import com.sarikaya.e_ticaret.review.dto.admin.FilterTermRequest;
 import com.sarikaya.e_ticaret.review.dto.admin.FilterTermResponse;
+import com.sarikaya.e_ticaret.review.dto.admin.FilterTermSevereRequest;
 import com.sarikaya.e_ticaret.review.dto.admin.HideRequest;
 import com.sarikaya.e_ticaret.review.dto.admin.PendingCount;
 import com.sarikaya.e_ticaret.review.dto.admin.PublishRequest;
@@ -16,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -75,7 +78,7 @@ public class AdminReviewController {
     @PostMapping("/api/admin/reviews/{reviewId}/reject")
     public AdminReviewItem reject(@PathVariable long reviewId, @AuthenticationPrincipal User admin,
                                   @RequestBody RejectRequest request) {
-        return moderation.reject(admin, reviewId, request.reason(), request.expectedUpdatedAt());
+        return moderation.reject(admin, reviewId, request.reason(), request.reasons(), request.expectedUpdatedAt());
     }
 
     @GetMapping("/api/admin/review-filter-terms")
@@ -86,7 +89,17 @@ public class AdminReviewController {
     @PostMapping("/api/admin/review-filter-terms")
     public ResponseEntity<FilterTermResponse> addTerm(@AuthenticationPrincipal User admin,
                                                       @RequestBody FilterTermRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(filterTerms.add(admin, request.term(), request.matchType()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(filterTerms.add(admin, request.term(), request.matchType(),
+                Boolean.TRUE.equals(request.severe())));
+    }
+
+    @PatchMapping("/api/admin/review-filter-terms/{termId}")
+    public FilterTermResponse setTermSevere(@PathVariable long termId, @AuthenticationPrincipal User admin,
+                                            @RequestBody FilterTermSevereRequest request) {
+        if (request == null || request.severe() == null) {
+            throw ReviewException.badRequest("INVALID_SEVERE", "Kesin küfür işareti (severe) zorunludur.");
+        }
+        return filterTerms.setSevere(admin, termId, request.severe());
     }
 
     @DeleteMapping("/api/admin/review-filter-terms/{termId}")

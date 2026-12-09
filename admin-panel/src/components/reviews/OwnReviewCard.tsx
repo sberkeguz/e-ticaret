@@ -9,7 +9,8 @@ function statusNote(review: OwnReview): string | null {
     if (review.status === "IN_REVIEW") return TEXTS.inReview;
     if (review.status === "HIDDEN") return TEXTS.hiddenByAdmin;
     if (review.status === "REJECTED") {
-        const reason = rejectReasonLabel(review.statusReason);
+        const codes = review.statusReasons && review.statusReasons.length > 0 ? review.statusReasons : [review.statusReason];
+        const reason = codes.map(rejectReasonLabel).filter((label): label is string => label !== null).join(", ");
         return `Değerlendirmeniz yayımlanmadı${reason ? ` (${reason})` : ""}. Düzenleyip tekrar gönderebilirsiniz.`;
     }
     return null;

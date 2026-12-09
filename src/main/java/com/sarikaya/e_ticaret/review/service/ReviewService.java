@@ -121,9 +121,9 @@ public class ReviewService {
         revisions.save(revision);
 
         boolean hadPublishedText = hasPublishedText(review);
+        review.setRejectReasonsFrom(null); // apply kesin küfürde yeniden yazar
         apply(review, user, input, now);
         review.setEditedAt(now);
-        review.setRejectReason(null);
         stats.recompute(review.getProductId());
         closeSummaryIfWithdrawn(hadPublishedText, review);
         return own(review, votes.existsByIdReviewIdAndIdUserId(review.getId(), user.getId()));
@@ -211,6 +211,8 @@ public class ReviewService {
      * Puan, metin, görünen isim ve filtre sonucunu yazar. Filtreye metin ve her seçenekte görünen
      * isim girer (profildeki ad/soyad bağlantı ya da küfür taşıyabilir; harf harf yazılmış ad baş harflerde de
      * okunur; bkz. {@link DisplayNames#filterText}). Takılan bir şey yoksa yorum (metinsiz olsa da) doğrudan yayına çıkar, varsa IN_REVIEW.
+     * "Kesin küfür" işaretli kelime varsa (PROFANITY_SEVERE) yorum yöneticiye sorulmadan REJECTED olur, sebep INAPPROPRIATE
+     * (sahip kararı 2026-12-09). Silme yok; yazan düzeltip yeniden kaydedebilir. moderated_at/by boş kalır (sistem kararı).
      */
     private void apply(ProductReview review, User user, ReviewInput input, Instant now) {
         DisplayNames.Result name = DisplayNames.compute(user.getFirstName(), user.getLastName(), input.nameDisplay());
@@ -225,7 +227,11 @@ public class ReviewService {
         if (input.text() != null) {
             reasons.addAll(filter.check(input.text()));
         }
-        reasons.addAll(filter.check(DisplayNames.filterText(user.getFirstName(), user.getLastName(), name)));
+        // İsimde yakalanan kesin küfür otomatik ret yapmaz: baş harfleri tesadüfen kelime oluşturan gerçek isimler
+        // haksız yere reddedilmesin; yönetici karar verir (IN_REVIEW, PROFANITY).
+        filter.check(DisplayNames.filterText(user.getFirstName(), user.getLastName(), name)).stream()
+                .map(reason -> reason == FilterReason.PROFANITY_SEVERE ? FilterReason.PROFANITY : reason)
+                .forEach(reasons::add);
         review.setRating(input.rating());
         review.setBody(input.text());
         review.setDisplayName(name.text());
@@ -238,7 +244,13 @@ public class ReviewService {
             review.setStatus(ReviewStatus.PUBLISHED);
             review.setFilterReasons(null);
         } else {
-            review.setStatus(ReviewStatus.IN_REVIEW);
+            review.setStatus(reasons.contains(FilterReason.PROFANITY_SEVERE) ? ReviewStatus.REJECTED : ReviewStatus.IN_REVIEW);
+            if (review.getStatus() == ReviewStatus.REJECTED) {
+                review.setRejectReasonsFrom(List.of(FilterReason.PROFANITY_SEVERE.rejectReason()));
+                // Otomatik ret yöneticinin kararı değildir; eski karar izi ekranda yanıltmasın.
+                review.setModeratedAt(null);
+                review.setModeratedBy(null);
+            }
             review.setFilterReasons(reasons.stream().map(Enum::name).sorted().collect(Collectors.joining(",")));
         }
     }
@@ -253,7 +265,7 @@ public class ReviewService {
         return new OwnReview(review.getId(), review.getRating(), review.getBody(), review.getDisplayName(),
                 review.getCreatedAt(), review.getEditedAt() != null,
                 eligibility.verifiedPurchase(review.getUserId(), review.getProductId()),
-                review.getHelpfulCount(), votedByMe, true, review.getStatus().name(), statusReason(review),
+                review.getHelpfulCount(), votedByMe, true, review.getStatus().name(), statusReason(review), statusReasons(review),
                 nameDisplay(review.getDisplayNameMode()));
     }
 
@@ -261,6 +273,16 @@ public class ReviewService {
      * Reddedilen yorumun sebep kodu (LINK, CONTACT, INAPPROPRIATE, FORMAT); diğer durumlarda null. Türkçe metni
      * ön yüz koddan üretir (RejectReason.label ile aynı). Yakalanan kelime ya da admin notu hiç dönmez.
      */
+    static List<String> statusReasons(ProductReview review) {
+        if (review.getStatus() != ReviewStatus.REJECTED) {
+            return List.of();
+        }
+        if (review.getRejectReasons() != null && !review.getRejectReasons().isBlank()) {
+            return List.of(review.getRejectReasons().split(","));
+        }
+        return review.getRejectReason() == null ? List.of() : List.of(review.getRejectReason().name());
+    }
+
     static String statusReason(ProductReview review) {
         return review.getStatus() == ReviewStatus.REJECTED && review.getRejectReason() != null
                 ? review.getRejectReason().name() : null;

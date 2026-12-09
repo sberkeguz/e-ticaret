@@ -46,6 +46,10 @@ public class ReviewApiClient {
         return perform(request, userId);
     }
 
+    public Response patch(String url, String body, Long userId) throws Exception {
+        return perform(MockMvcRequestBuildersAccess.patch(url).contentType(MediaType.APPLICATION_JSON).content(body), userId);
+    }
+
     public Response delete(String url, Long userId) throws Exception {
         return perform(MockMvcRequestBuildersAccess.delete(url), userId);
     }
@@ -91,6 +95,10 @@ public class ReviewApiClient {
 
         static MockHttpServletRequestBuilder put(String url) {
             return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(url);
+        }
+
+        static MockHttpServletRequestBuilder patch(String url) {
+            return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(url);
         }
 
         static MockHttpServletRequestBuilder delete(String url) {

@@ -35,14 +35,16 @@ class ReviewFilterTermsSeedTest {
 
     @Test
     void appFilterUsesTheSeededList() {
-        assertEquals(Set.of(FilterReason.PROFANITY), filter.check("Satıcı s.a.l.a.k gibi davrandı."));
+        assertEquals(Set.of(FilterReason.PROFANITY), filter.check("Satıcı s.a.l.a.k gibi davrandı.")); // hafif: incelemeye
+        assertEquals(Set.of(FilterReason.PROFANITY_SEVERE), filter.check("Satıcı tam bir o.r.o.s.p.u")); // V39: kesin
         assertEquals(Set.of(), filter.check("Domatesler taze, salatalık da çok güzeldi. Şikayetim yok."));
     }
 
     @Test
     void seededPicIsCaughtOnlyWithItsTurkishLetter() {
-        assertEquals(Set.of(FilterReason.PROFANITY), filter.check("Satıcı tam bir PİÇ"));
-        assertEquals(Set.of(FilterReason.PROFANITY), filter.check("Satıcı tam bir piç"));
+        // V39: piç "kesin küfür" işaretli (sorulmadan ret).
+        assertEquals(Set.of(FilterReason.PROFANITY_SEVERE), filter.check("Satıcı tam bir PİÇ"));
+        assertEquals(Set.of(FilterReason.PROFANITY_SEVERE), filter.check("Satıcı tam bir piç"));
         assertEquals(Set.of(), filter.check("PIC microcontroller kartı sorunsuz çalıştı"));
         assertEquals(Set.of(), filter.check("Ürünün pic'ini yükledim, bakabilirsiniz"));
     }

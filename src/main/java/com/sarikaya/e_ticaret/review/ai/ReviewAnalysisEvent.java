@@ -7,8 +7,9 @@ public sealed interface ReviewAnalysisEvent {
     String messageId();
 
     /**
-     * Yorumun analizi. sentimentPositive duygu modelinin "olumlu" olasılığı (3 yıldızda duygu modeli çalışmaz: null).
-     * sentimentMismatch: duygu modeline göre çelişki (1-2 yıldıza olumlu, 4-5 yıldıza olumsuz metin).
+     * Yorumun analizi. sentimentPositive duygu modelinin "olumlu" olasılığı (eski servis 3 yıldızda null gönderir).
+     * sentimentMismatch: duygu modeline göre çelişki (1-2 yıldıza olumlu, 4-5 yıldıza olumsuz, 3 yıldıza çok olumsuz ya da
+     * çok olumlu metin).
      * modelMismatch: çelişki modelinin kararı (servis kendi eşiğiyle verir). topics: konu kodları.
      * offensiveScore: kötü içerik (küfür, hakaret, nefret, tehdit, cinsel) modelinin olasılığı; offensive: servisin
      * kendi eşiğiyle kararı. Kötü içerik modeli olmayan eski servis sürümü göndermez: null / false.

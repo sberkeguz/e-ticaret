@@ -36,7 +36,8 @@ export default function AdminPanel() {
                     const data = await response.json();
                     if (key === "products" && Array.isArray(data) && mounted) {
                         setLowStock(data
-                            .filter((product) => Number(product.stock ?? 0) < LOW_STOCK_LIMIT)
+                            // Test ürünleri gerçek stok sorunu değildir; listede gösterilmez (sahip isteği 2026-12-09).
+                            .filter((product) => !product.testProduct && Number(product.stock ?? 0) < LOW_STOCK_LIMIT)
                             .sort((a, b) => Number(a.stock ?? 0) - Number(b.stock ?? 0) || a.name.localeCompare(b.name, "tr")));
                     }
                     return [key, Array.isArray(data) ? data.length.toLocaleString("tr-TR") : "—"];
@@ -100,7 +101,6 @@ export default function AdminPanel() {
                                 <li key={product.id}>
                                     <span className="low-stock-name">
                                         {product.name}
-                                        {product.testProduct && <span className="badge badge-amber test-badge">Test</span>}
                                         <small>{product.brandName || "Markasız"} · #{product.id}</small>
                                     </span>
                                     <span className={`badge ${stock <= 0 ? "badge-red" : "badge-amber"}`}>{stock <= 0 ? "Tükendi" : `${stock} adet kaldı`}</span>

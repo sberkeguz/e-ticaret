@@ -21,7 +21,8 @@ import java.util.UUID;
  *   <li>1-2 ve 4-5 yıldız: duygu modeli ya da çelişki modeli (biri ya da ikisi) çelişki derse QUEUE (admin kontrol
  *       eder, karar verene kadar sayılır); hiçbiri demezse OK. İki model çoğunlukla aynı yorumları işaretlediği için
  *       sahip 2026-12-05'te otomatik çıkarmayı (EXCLUDED) kaldırdı; son söz her zaman admindedir.</li>
- *   <li>3 yıldız: yalnız çelişki modeli. Çelişki → QUEUE, değilse OK.</li>
+ *   <li>3 yıldız: aynı kural. Duygu çelişkisi burada "metin çok olumsuz ya da çok olumlu" demektir (servis
+ *       {@code duygu-v2b-3y} ve sonrası; sahip kararı 2026-12-09). Eski servis 3 yıldızda hep false gönderir.</li>
  * </ul>
  * EXCLUDED durumu yalnız eski kayıtlar için okunur; yeni analiz bu durumu üretmez.
  * Sonuç yalnız yorumun şu anki (puan, metin) imzasına aitse uygulanır; yorum değiştiyse olay yok sayılır (yeni
@@ -59,9 +60,6 @@ public class ReviewAnalysisHandler {
 
     /** Durum kuralı; test edilebilsin diye ayrı. */
     public static String mismatchState(int rating, boolean sentimentMismatch, boolean modelMismatch) {
-        if (rating == 3) {
-            return modelMismatch ? "QUEUE" : "OK";
-        }
         return sentimentMismatch || modelMismatch ? "QUEUE" : "OK";
     }
 

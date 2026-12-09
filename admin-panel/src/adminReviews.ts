@@ -13,6 +13,7 @@ export const notifyPendingChanged = (): void => { window.dispatchEvent(new Event
 /** Filtrenin yakaladığı sebep kodu → yöneticiye gösterilecek kısa metin (yakalanan kelimenin kendisi gelmez). */
 const FILTER_REASON_LABELS: Record<string, string> = {
     PROFANITY: "uygunsuz ifade",
+    PROFANITY_SEVERE: "kesin küfür (otomatik ret)",
     LINK: "bağlantı içeriyor",
     CONTACT: "kişisel iletişim bilgisi içeriyor",
     REPEATED_CHARS: "art arda tekrar eden karakter",
@@ -25,6 +26,7 @@ export const filterReasonLabel = (code: string): string => FILTER_REASON_LABELS[
 export const MATCH_TYPE_LABELS: Record<FilterMatchType, string> = {
     WORD: "Tam kelime",
     PREFIX: "Kelime başı",
+    EXACT: "Tam kelime (Türkçe harfiyle)",
 };
 
 export interface AdminReviewQuery {
@@ -51,12 +53,16 @@ export const restoreReview = (id: number) => request<unknown>(`/api/admin/review
 /** updatedAt: yöneticinin gördüğü sürüm; yorum o andan sonra değiştiyse sunucu 409 döner. */
 export const publishReview = (id: number, updatedAt: string) =>
     request<unknown>(`/api/admin/reviews/${id}/publish`, { method: "POST", body: JSON.stringify({ expectedUpdatedAt: updatedAt }) });
-export const rejectReview = (id: number, reason: RejectReason, updatedAt: string) =>
-    request<unknown>(`/api/admin/reviews/${id}/reject`, { method: "POST", body: JSON.stringify({ reason, expectedUpdatedAt: updatedAt }) });
+/** Birden fazla sebep gönderilebilir; sunucu en az birini ister. */
+export const rejectReview = (id: number, reasons: RejectReason[], updatedAt: string) =>
+    request<unknown>(`/api/admin/reviews/${id}/reject`, { method: "POST", body: JSON.stringify({ reasons, expectedUpdatedAt: updatedAt }) });
 
 export const fetchPendingCount = () => request<{ count: number }>("/api/admin/reviews/pending-count");
 
 export const fetchFilterTerms = () => request<ReviewFilterTerm[]>("/api/admin/review-filter-terms");
-export const addFilterTerm = (term: string, matchType: FilterMatchType) =>
-    request<ReviewFilterTerm>("/api/admin/review-filter-terms", { method: "POST", body: JSON.stringify({ term, matchType }) });
+export const addFilterTerm = (term: string, matchType: FilterMatchType, severe: boolean) =>
+    request<ReviewFilterTerm>("/api/admin/review-filter-terms", { method: "POST", body: JSON.stringify({ term, matchType, severe }) });
+/** Kesin küfür işareti: açıkken eşleşen yorum yöneticiye sorulmadan reddedilir. */
+export const setFilterTermSevere = (id: number, severe: boolean) =>
+    request<ReviewFilterTerm>(`/api/admin/review-filter-terms/${id}`, { method: "PATCH", body: JSON.stringify({ severe }) });
 export const deleteFilterTerm = (id: number) => request<null>(`/api/admin/review-filter-terms/${id}`, { method: "DELETE" });

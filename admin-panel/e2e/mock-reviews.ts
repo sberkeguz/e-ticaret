@@ -82,13 +82,14 @@ const toStore = (review: MockReview): StoreReview => ({
 });
 
 const toOwn = (review: MockReview): OwnReview => ({
-    ...toStore(review), status: review.status, statusReason: review.statusReason, nameDisplay: review.nameDisplay,
+    ...toStore(review), status: review.status, statusReason: review.statusReason, statusReasons: review.statusReasons, nameDisplay: review.nameDisplay,
 });
 
 const toAdmin = (review: MockReview): AdminReview => ({
     id: review.id, productId: review.productId, productName: `Ürün ${review.productId}`, rating: review.rating,
     text: review.text, displayName: review.displayName, status: review.status, filterReasons: review.filterReasons,
     rejectReason: review.status === "REJECTED" ? (review.statusReason as AdminReview["rejectReason"]) : null,
+    rejectReasons: review.status === "REJECTED" ? ((review.statusReasons ?? (review.statusReason ? [review.statusReason] : [])) as AdminReview["rejectReasons"]) : [],
     hideNote: review.hideNote, createdAt: review.createdAt, editedAt: review.edited ? "2026-11-30T09:00:00Z" : null,
     updatedAt: "2026-11-30T09:00:00.123456Z",
     helpfulCount: review.helpfulCount, user: review.user, purchaseValid: review.purchaseValid,
@@ -262,13 +263,19 @@ export async function handleReviewRoute(route: Route, mock: ReviewMock, { method
         const from: Record<string, ReviewStatus> = { hide: "PUBLISHED", restore: "HIDDEN", publish: "IN_REVIEW", reject: "IN_REVIEW" };
         const to: Record<string, ReviewStatus> = { hide: "HIDDEN", restore: "PUBLISHED", publish: "PUBLISHED", reject: "REJECTED" };
         if (!review) { await error(route, 404, "RESOURCE_NOT_FOUND", "Değerlendirme bulunamadı."); return true; }
-        if (review.status !== from[action]) {
+        const allowed = action === "publish" && review.status === "REJECTED";
+        if (review.status !== from[action] && !allowed) {
             await error(route, 409, "REVIEW_INVALID_TRANSITION", "Değerlendirmenin durumu bu işleme uygun değil.");
             return true;
         }
         review.status = to[action] as ReviewStatus;
+        if (action === "publish") { review.statusReason = null; review.statusReasons = []; }
         if (action === "hide") review.hideNote = String(body.note ?? "");
-        if (action === "reject") review.statusReason = String(body.reason);
+        if (action === "reject") {
+            const codes = Array.isArray(body.reasons) ? body.reasons.map(String) : [String(body.reason)];
+            review.statusReason = codes[0] ?? null;
+            review.statusReasons = codes;
+        }
         await json(route, toAdmin(review));
         return true;
     }
@@ -279,10 +286,17 @@ export async function handleReviewRoute(route: Route, mock: ReviewMock, { method
     if (path === "/api/admin/review-filter-terms" && method === "POST") {
         const term: ReviewFilterTerm = {
             id: mock.nextId++, term: String(body.term), matchType: body.matchType as ReviewFilterTerm["matchType"],
-            active: true, createdAt: "2026-12-01T09:00:00Z",
+            active: true, severe: body.severe === true, createdAt: "2026-12-01T09:00:00Z",
         };
         mock.filterTerms.push(term);
         await json(route, term, 201);
+        return true;
+    }
+    if ((match = path.match(/^\/api\/admin\/review-filter-terms\/(\d+)$/)) && method === "PATCH") {
+        const term = mock.filterTerms.find((item) => item.id === Number(match![1]));
+        if (!term) { await json(route, { code: "FILTER_TERM_NOT_FOUND", message: "Kelime bulunamadı." }, 404); return true; }
+        term.severe = body.severe === true;
+        await json(route, term);
         return true;
     }
     if ((match = path.match(/^\/api\/admin\/review-filter-terms\/(\d+)$/)) && method === "DELETE") {

@@ -27,7 +27,7 @@ def analyze_cmd(**over):
 
 
 class FakeModels:
-    version = "duygu-v2b+celiski-v7+konu-v6+kufur-v1"
+    version = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1"
 
     def __init__(self, fail=False):
         self.fail = fail
@@ -35,7 +35,7 @@ class FakeModels:
     def analyze(self, rating, text):
         if self.fail:
             raise RuntimeError("x")
-        return {"sentimentPositive": None if rating == 3 else 0.2, "sentimentMismatch": rating >= 4,
+        return {"sentimentPositive": 0.2, "sentimentMismatch": rating >= 4,
                 "mismatchScore": 0.9, "modelMismatch": True, "topics": ["KAL"],
                 "offensiveScore": 0.97 if "salak" in text else 0.01, "offensive": "salak" in text}
 

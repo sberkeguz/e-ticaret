@@ -114,19 +114,29 @@ test("incelemedeki yorum: Yayımla ve Reddet (sebep seçilir); menü rozeti say�
 
     await row(page, "kullanici3").getByRole("button", { name: "Reddet" }).click();
     const dialog = page.getByRole("dialog", { name: "Yorumu reddet" });
-    await expect(dialog.getByRole("radio")).toHaveCount(4);
+    await expect(dialog.getByRole("checkbox")).toHaveCount(4);
     for (const label of ["bağlantı içeriyor", "kişisel iletişim bilgisi içeriyor", "uygunsuz ifade", "okunması zor biçim"]) {
-        await expect(dialog.getByRole("radio", { name: label })).toBeVisible();
+        await expect(dialog.getByRole("checkbox", { name: label })).toBeVisible();
     }
     await dialog.getByRole("button", { name: "Reddet" }).click();
     await expect(dialog.getByRole("alert")).toHaveText("Lütfen bir ret sebebi seçin.");
-    await dialog.getByRole("radio", { name: "uygunsuz ifade" }).check();
+    // Birden fazla sebep seçilebilir; seçim sırası değil, sabit liste sırası gider.
+    await dialog.getByRole("checkbox", { name: "uygunsuz ifade" }).check();
+    await dialog.getByRole("checkbox", { name: "bağlantı içeriyor" }).check();
+    await dialog.getByRole("checkbox", { name: "okunması zor biçim" }).check();
+    await dialog.getByRole("checkbox", { name: "okunması zor biçim" }).uncheck();
     await dialog.getByRole("button", { name: "Reddet" }).click();
     await expect(row(page, "kullanici3")).toContainText("Reddedildi");
-    expect(state.reviews.requests.find((request) => request.path.endsWith("/reject"))!.body).toEqual({ reason: "INAPPROPRIATE", expectedUpdatedAt: "2026-11-30T09:00:00.123456Z" });
+    await expect(row(page, "kullanici3")).toContainText("Ret sebebi: bağlantı içeriyor, uygunsuz ifade");
+    // Reddedilen yorum sonradan yayına alınabilir; sebepler kalkar.
+    await expect(row(page, "kullanici3").getByRole("button", { name: "Reddet" })).toHaveCount(0);
+    await row(page, "kullanici3").getByRole("button", { name: "Yayımla" }).click();
+    await expect(row(page, "kullanici3")).toContainText("Yayında");
+    await expect(row(page, "kullanici3")).not.toContainText("Ret sebebi");
+    expect(state.reviews.requests.find((request) => request.path.endsWith("/reject"))!.body).toEqual({ reasons: ["LINK", "INAPPROPRIATE"], expectedUpdatedAt: "2026-11-30T09:00:00.123456Z" });
     expect(state.reviews.requests.find((request) => request.path.endsWith("/publish"))!.body).toEqual({ expectedUpdatedAt: "2026-11-30T09:00:00.123456Z" });
     await expect(menuLink(page)).not.toContainText(/\d/);
-    expect(actionPaths(state)).toEqual(["POST /api/admin/reviews/2/publish", "POST /api/admin/reviews/3/reject"]);
+    expect(actionPaths(state)).toEqual(["POST /api/admin/reviews/2/publish", "POST /api/admin/reviews/3/reject", "POST /api/admin/reviews/3/publish"]);
 });
 
 test("durum başka yönetici tarafından değiştirildiyse (409) mesaj çıkar ve liste yenilenir; oturum kapanmaz", async ({ page }) => {
@@ -141,7 +151,7 @@ test("durum başka yönetici tarafından değiştirildiyse (409) mesaj çıkar v
 
 test("yasaklı kelimeler: listelenir, eklenir, onayla silinir", async ({ page }) => {
     const { state } = await openAdmin(page, [], (mock) => {
-        mock.reviews.filterTerms = [{ id: 1, term: "salak", matchType: "WORD", active: true, createdAt: "2026-11-01T09:00:00Z" }];
+        mock.reviews.filterTerms = [{ id: 1, term: "salak", matchType: "WORD", active: true, severe: false, createdAt: "2026-11-01T09:00:00Z" }];
     });
     await page.getByRole("tab", { name: "Yasaklı kelimeler" }).click();
     await expect(page).toHaveURL(/tab=terms/);
@@ -151,12 +161,34 @@ test("yasaklı kelimeler: listelenir, eklenir, onayla silinir", async ({ page })
     await page.getByLabel("Eşleşme").selectOption({ label: "Kelime başı" });
     await page.getByRole("button", { name: "Ekle" }).click();
     await expect(page.getByRole("row").filter({ hasText: "aptal" })).toContainText("Kelime başı");
-    expect(state.reviews.requests.find((request) => request.method === "POST")!.body).toEqual({ term: "aptal", matchType: "PREFIX" });
+    expect(state.reviews.requests.find((request) => request.method === "POST")!.body).toEqual({ term: "aptal", matchType: "PREFIX", severe: false });
 
     await page.getByRole("row").filter({ hasText: "salak" }).getByRole("button", { name: "Sil" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Sil" }).click();
     await expect(page.getByRole("row").filter({ hasText: "salak" })).toHaveCount(0);
     expect(actionPaths(state)).toEqual(["POST /api/admin/review-filter-terms", "DELETE /api/admin/review-filter-terms/1"]);
+});
+
+test("yasaklı kelimeler: kesin küfür işaretiyle eklenir ve işaret değiştirilir", async ({ page }) => {
+    const { state } = await openAdmin(page, [], (mock) => {
+        mock.reviews.filterTerms = [{ id: 1, term: "salak", matchType: "PREFIX", active: true, severe: false, createdAt: "2026-11-01T09:00:00Z" }];
+    });
+    await page.getByRole("tab", { name: "Yasaklı kelimeler" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "salak" })).toContainText("İncelemeye düşer");
+
+    await page.getByLabel("Kelime", { exact: true }).fill("orospu");
+    await page.getByLabel("Kesin küfür (sorulmadan reddet)").check();
+    await page.getByRole("button", { name: "Ekle" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "orospu" })).toContainText("Sorulmadan reddedilir");
+    expect(state.reviews.requests.find((request) => request.method === "POST")!.body).toEqual({ term: "orospu", matchType: "WORD", severe: true });
+    await expect(page.getByLabel("Kesin küfür (sorulmadan reddet)")).not.toBeChecked();
+
+    await page.getByRole("row").filter({ hasText: "salak" }).getByRole("button", { name: "Kesin küfür yap" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "salak" })).toContainText("Sorulmadan reddedilir");
+    await page.getByRole("row").filter({ hasText: "salak" }).getByRole("button", { name: "İncelemeye gönder" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "salak" })).toContainText("İncelemeye düşer");
+    expect(state.reviews.requests.filter((request) => request.method === "PATCH").map((request) => request.body))
+        .toEqual([{ severe: true }, { severe: false }]);
 });
 
 test("menüde 'Yorumlar' öğesi ve bekleyen yorum rozeti diğer yönetici sayfalarında da görünür", async ({ page }) => {

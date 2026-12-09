@@ -92,6 +92,16 @@ class DisplayNameFilterTest {
         }
     }
 
+    /** İsimdeki kesin küfür (orospu, amk kesin listede) otomatik ret yapmaz; sebep PROFANITY olur, yönetici karar verir. */
+    @Test
+    void severeWordInNameIsHeldNotAutoRejected() {
+        assertEquals("IN_REVIEW", status("O R O", "S P U", NameDisplay.FULL));
+        assertEquals("PROFANITY", jdbc.queryForObject(
+                "SELECT filter_reasons FROM product_reviews ORDER BY id DESC LIMIT 1", String.class));
+        assertEquals(null, jdbc.queryForObject(
+                "SELECT reject_reasons FROM product_reviews ORDER BY id DESC LIMIT 1", String.class));
+    }
+
     private String status(String first, String last, NameDisplay mode) {
         long product = data.product();
         User user = users.findById(data.user(first, last)).orElseThrow();

@@ -56,6 +56,8 @@ export interface OwnReview extends StoreReview {
     status: ReviewStatus;
     /** Yalnızca REJECTED iken ret sebebi kodu (LINK/CONTACT/INAPPROPRIATE/FORMAT); diğer durumlarda null. */
     statusReason: string | null;
+    /** REJECTED iken bütün ret sebebi kodları (eski sunucu göndermez). */
+    statusReasons?: string[];
     nameDisplay: NameDisplay;
 }
 
@@ -111,6 +113,8 @@ export interface AdminReview {
     /** Filtrenin yakaladığı sebep kodları (PROFANITY, LINK, CONTACT, REPEATED_CHARS, ALL_CAPS, AI_OFFENSIVE). */
     filterReasons: string[];
     rejectReason: RejectReason | null;
+    /** Bütün ret sebepleri; rejectReason ilkidir (eski sunucu göndermez). */
+    rejectReasons?: RejectReason[];
     hideNote: string | null;
     createdAt: IsoInstant;
     editedAt: IsoInstant | null;
@@ -132,8 +136,8 @@ export interface AdminReviewPage {
     totalPages: number;
 }
 
-/** Sunucuda EXACT da var; arayüz yalnızca WORD ve PREFIX ekler, başka tür gelirse "Diğer" gösterir. */
-export type FilterMatchType = "WORD" | "PREFIX";
+/** WORD, PREFIX ve EXACT (Türkçe harfiyle tam kelime); başka tür gelirse "Diğer" gösterilir. */
+export type FilterMatchType = "WORD" | "PREFIX" | "EXACT";
 
 export interface ReviewFilterTerm {
     id: number;
@@ -142,5 +146,7 @@ export interface ReviewFilterTerm {
     normalizedTerm?: string;
     matchType: FilterMatchType;
     active: boolean;
+    /** Kesin küfür: eşleşen yorum yöneticiye sorulmadan reddedilir. */
+    severe: boolean;
     createdAt: IsoInstant;
 }

@@ -66,7 +66,7 @@ class ReviewWriteApiTest {
         JsonNode own = api.expect(create(product, api.body(4, CLEAN_TEXT, "MASKED"), buyer), 201);
 
         assertEquals(Set.of("id", "rating", "text", "displayName", "createdAt", "edited", "verifiedPurchase",
-                "helpfulCount", "votedByMe", "mine", "status", "statusReason", "nameDisplay"), fieldNames(own));
+                "helpfulCount", "votedByMe", "mine", "status", "statusReason", "statusReasons", "nameDisplay"), fieldNames(own));
         assertEquals(4, own.get("rating").asInt());
         assertEquals(CLEAN_TEXT, own.get("text").asString());
         assertEquals("B**** G**", own.get("displayName").asString());

@@ -235,7 +235,10 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v6/sonuc.json`'da;
   kuyruk eşikleri `app/analyze.py`'de: `mismatchScore ≥ 0.65` → `modelMismatch`, metnin yıldıza ters olasılığı
   (1-2 yıldızda olumlu, 4-5'te olumsuz) `≥ 0.35` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü")
-  ters sayılmaz. Beklenen sonuç (yarı-yarı bölme, görülmeyen yarı, 200 tekrar, `ai-egitim/kod/gece2/esik_cv.py`):
+  ters sayılmaz. 3 yıldızda (sahip kararı 2026-12-09) metin çok olumsuz (`≥ 0.95`) ya da çok olumlu (`≥ 0.90`;
+  model olumluya en çok ~0.96 verir) ise `sentimentMismatch`; etiketli 808 üç yıldızlı yorumun %9'u (64 olumsuz, 10
+  olumlu), tüm yorumların ~%1.8'i ek olarak
+  kuyruğa düşer. Aşağıdaki kuyruk/yakalama ölçümü bu ek kuraldan öncedir. Beklenen sonuç (yarı-yarı bölme, görülmeyen yarı, 200 tekrar, `ai-egitim/kod/gece2/esik_cv.py`):
   kuyruk ~%8, yakalama ortalama %93 (en kötü %10'luk dilimde %89). Eşikler valid+test (4000 yorum, 128 çelişki)
   üzerinde yakalama ≥ %95 olan en küçük kuyruk olarak seçildi (`esik_son.py`; aynı kümede %95.3, iyimser).
   Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da yorum başına 1 iş parçacığıyla (compose) ~195 ms, 2 ile ~110 ms; bellek ~1.7 GB. `sentimentPositive` yalnız
@@ -257,9 +260,9 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   (`REVIEW_AI_EXPECTED_MODEL`, bu servisin `VERSION`'ı) sonucu gelince kalkar. Dağıtım sırası: önce modeller
   ve bu servis, sonra backend. Eski sürüm yanıt verirse istek 6 saatte bir yinelenir. Admin kararları korunur.
 - `inputHash` = `md5(rating || ':' || text)`. Backend yanıtı yalnız yorum o arada değişmediyse uygular.
-- Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): 1-2 ve 4-5 yıldızda modellerden biri ya da
-  ikisi çelişki derse admin kuyruğu; otomatik çıkarma yok (sahip kararı 2026-12-05). 3 yıldızda yalnız çelişki
-  modeli; derse kuyruk.
+- Karar kuralı backend'dedir (`ReviewAnalysisHandler.mismatchState`): her yıldızda modellerden biri ya da ikisi
+  çelişki derse admin kuyruğu; otomatik çıkarma yok (sahip kararı 2026-12-05). 3 yıldızda duygu çelişkisi uç metin
+  demektir (çok olumsuz ya da çok olumlu; `duygu-v2b-3y`, sahip kararı 2026-12-09).
 - Konu keşfi: konusuz en az 50 yorum varsa günde bir (04:30) en çok 2000 yorum gönderilir. Servis benzerleri
   kümeler; en az `minClusterSize` yorumluk her küme için ad + anahtar sözcük önerir. Öneri admin onayına kadar
   müşteriye görünmez. Küme yoksa yanıt yoktur. 1 çekirdekte süre (metinler uzunluğa göre paketlenir): 2000 yorum

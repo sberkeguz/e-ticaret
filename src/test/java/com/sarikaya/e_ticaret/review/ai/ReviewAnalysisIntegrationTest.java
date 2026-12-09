@@ -50,7 +50,7 @@ class ReviewAnalysisIntegrationTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
     /** application.properties review-ai.analysis.expected-model varsayılanı. */
-    private static final String EXPECTED_MODEL = "duygu-v2b+celiski-v7+konu-v6+kufur-v1";
+    private static final String EXPECTED_MODEL = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1";
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;
@@ -89,7 +89,18 @@ class ReviewAnalysisIntegrationTest {
         assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(4, false, true));
         assertEquals("OK", ReviewAnalysisHandler.mismatchState(2, false, false));
         assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(3, false, true));
-        assertEquals("OK", ReviewAnalysisHandler.mismatchState(3, true, false)); // 3 yıldızda duygu modeli yok
+        assertEquals("QUEUE", ReviewAnalysisHandler.mismatchState(3, true, false)); // 3 yıldızda uç metin (2026-12-09)
+        assertEquals("OK", ReviewAnalysisHandler.mismatchState(3, false, false));
+    }
+
+    @Test
+    void threeStarsWithExtremeTextGoesToQueueAndStillCounts() throws Exception {
+        // Sahip kararı 2026-12-09: orta puan + çok olumsuz metin anlamsız; servis bunu sentimentMismatch olarak bildirir.
+        long r = review(3, "Rezalet, kutudan kırık çıktı, paramı çöpe attım.");
+        handler.handle(analyzed(r, true, false, List.of()));
+        assertEquals("QUEUE", state(r));
+        assertEquals(1, summary().get("ratingCount").asInt()); // admin karar verene kadar sayılır
+        assertEquals(1, mismatches("QUEUE").get("total").asInt());
     }
 
     @Test

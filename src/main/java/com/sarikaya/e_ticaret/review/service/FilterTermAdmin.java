@@ -24,7 +24,8 @@ import java.util.Map;
  * Yasaklı kelime listesinin admin yönetimi (kod değiştirmeden). Silme yumuşaktır (active=false); aynı kelime
  * yeniden eklenirse eski satır yeni eşleşme biçimiyle etkinleşir. Her değişiklik AdminAudit'e yazılır (kelimenin
  * kendisi değil, yalnızca eşleşme biçimi) ve işlem tamamlanınca filtre önbelleği temizlenir; yeni liste bir
- * sonraki yorumda geçerli olur.
+ * sonraki yorumda geçerli olur. "Kesin küfür" (severe) işaretli kelime yorumu yöneticiye sormadan reddettirir;
+ * işaret eklerken verilebilir ve sonradan değiştirilebilir.
  */
 @Service
 public class FilterTermAdmin {
@@ -51,6 +52,11 @@ public class FilterTermAdmin {
 
     @Transactional
     public FilterTermResponse add(User admin, String rawTerm, MatchType requestedType) {
+        return add(admin, rawTerm, requestedType, false);
+    }
+
+    @Transactional
+    public FilterTermResponse add(User admin, String rawTerm, MatchType requestedType, boolean severe) {
         MatchType type = requestedType == null ? MatchType.WORD : requestedType;
         if (rawTerm == null || !SafeText.isSafe(rawTerm) || rawTerm.strip().length() > MAX_TERM) {
             throw invalidTerm();
@@ -66,7 +72,9 @@ public class FilterTermAdmin {
         }
         if (row == null) {
             row = new ReviewFilterTerm(term, normalized, type);
+            row.setSevere(severe);
         } else {
+            row.setSevere(severe);
             row.setTerm(term);
             row.setMatchType(type);
             row.setActive(true);
@@ -79,7 +87,7 @@ public class FilterTermAdmin {
             throw exists();
         }
         audit.record(admin.getId(), "REVIEW_FILTER_TERM_ADD", TARGET_TYPE, String.valueOf(row.getId()),
-                Map.of("matchType", type.name()));
+                Map.of("matchType", type.name(), "severe", severe));
         cache.invalidateAfterCommit();
         return response(row);
     }
@@ -95,9 +103,24 @@ public class FilterTermAdmin {
         cache.invalidateAfterCommit();
     }
 
+    /** Etkin kelimenin "kesin küfür" işaretini değiştirir. Daha önce kaydedilmiş yorumlara dokunmaz. */
+    @Transactional
+    public FilterTermResponse setSevere(User admin, long id, boolean severe) {
+        ReviewFilterTerm row = terms.findById(id).filter(ReviewFilterTerm::isActive)
+                .orElseThrow(() -> new ReviewException(HttpStatus.NOT_FOUND, "FILTER_TERM_NOT_FOUND",
+                        "Kelime bulunamadı."));
+        if (row.isSevere() != severe) {
+            row.setSevere(severe);
+            audit.record(admin.getId(), "REVIEW_FILTER_TERM_SEVERE", TARGET_TYPE, String.valueOf(id),
+                    Map.of("severe", severe));
+            cache.invalidateAfterCommit();
+        }
+        return response(row);
+    }
+
     private static FilterTermResponse response(ReviewFilterTerm row) {
         return new FilterTermResponse(row.getId(), row.getTerm(), row.getNormalizedTerm(), row.getMatchType().name(),
-                row.isActive(), row.getCreatedAt());
+                row.isActive(), row.isSevere(), row.getCreatedAt());
     }
 
     private static ReviewException invalidTerm() {

@@ -228,6 +228,93 @@ class AdminReviewApiTest {
     }
 
     @Test
+    void rejectAcceptsSeveralReasonsShowsAllToAuthorAndAudits() throws Exception {
+        // Sahip isteği 2026-12-09: ret ekranında birden fazla sebep seçilebilir.
+        long author = data.user("Ali", "Veli");
+        data.deliveredOrder(author, product);
+        long review = data.review(product, author, 1, TEXT, "IN_REVIEW");
+        String seen = data.seen(review).toString();
+        for (String body : List.of("{\"reasons\":[],\"expectedUpdatedAt\":\"" + seen + "\"}",
+                "{\"reasons\":[null],\"expectedUpdatedAt\":\"" + seen + "\"}",
+                "{\"reasons\":[\"YOK\"],\"expectedUpdatedAt\":\"" + seen + "\"}")) {
+            Response response = api.post(actionUrl(review, "reject"), body, admin);
+            assertEquals(400, response.status(), body + " → " + response.raw());
+        }
+
+        JsonNode rejected = api.expect(api.post(actionUrl(review, "reject"),
+                "{\"reasons\":[\"INAPPROPRIATE\",\"LINK\",\"LINK\"],\"expectedUpdatedAt\":\"" + seen + "\"}", admin), 200);
+        assertEquals("REJECTED", rejected.get("status").asString());
+        assertEquals("LINK", rejected.get("rejectReason").asString(), "ilk sebep sabit sıradan");
+        assertEquals(List.of("LINK", "INAPPROPRIATE"), strings(rejected.get("rejectReasons")));
+        assertEquals("LINK,INAPPROPRIATE", jdbc.queryForObject(
+                "SELECT reject_reasons FROM product_reviews WHERE id = ?", String.class, review));
+
+        JsonNode own = api.expect(api.get("/api/products/" + product + "/reviews/me", author), 200).get("review");
+        assertEquals("LINK", own.get("statusReason").asString());
+        assertEquals(List.of("LINK", "INAPPROPRIATE"), strings(own.get("statusReasons")));
+        assertEquals("LINK,INAPPROPRIATE", audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW",
+                String.valueOf(review)).getFirst().getDetails().get("reasons"));
+
+        JsonNode list = api.expect(api.get("/api/admin/reviews?productId=" + product + "&status=REJECTED", admin), 200);
+        assertEquals(List.of("LINK", "INAPPROPRIATE"), strings(list.get("items").get(0).get("rejectReasons")));
+
+        // Yazan düzeltince sebepler temizlenir.
+        JsonNode fixed = api.expect(api.put("/api/reviews/" + review, api.body(1, TEXT, "MASKED"), author), 200);
+        assertEquals("PUBLISHED", fixed.get("status").asString());
+        assertTrue(strings(fixed.get("statusReasons")).isEmpty());
+        assertTrue(jdbc.queryForList("SELECT reject_reasons, reject_reason FROM product_reviews WHERE id = ?", review)
+                .getFirst().values().stream().allMatch(java.util.Objects::isNull));
+    }
+
+    @Test
+    void adminCanPublishRejectedReviewReasonsClearedCountedAudited() throws Exception {
+        // Sahip isteği 2026-12-09: yönetici reddedilen her yorumu (kendi reddi ya da otomatik ret) yayına alabilir.
+        long author = data.user("Ali", "Veli");
+        data.deliveredOrder(author, product);
+        long review = data.review(product, author, 2, TEXT, "IN_REVIEW");
+        api.expect(api.post(actionUrl(review, "reject"), data.rejectBody(review, "LINK"), admin), 200);
+        assertEquals(0, ratingCount());
+
+        String stale = data.publishBody(review);
+        jdbc.update("UPDATE product_reviews SET updated_at = updated_at + interval '1 second' WHERE id = ?", review);
+        assertEquals(409, api.post(actionUrl(review, "publish"), stale, admin).status(), "görülmeyen sürüm yayımlanmaz");
+        assertEquals(403, api.post(actionUrl(review, "publish"), data.publishBody(review), data.user("Musteri", "Bir")).status());
+
+        JsonNode published = api.expect(api.post(actionUrl(review, "publish"), data.publishBody(review), admin), 200);
+        assertEquals("PUBLISHED", published.get("status").asString());
+        assertTrue(published.get("rejectReason").isNull());
+        assertTrue(strings(published.get("rejectReasons")).isEmpty());
+        assertEquals(1, ratingCount());
+        JsonNode own = api.expect(api.get("/api/products/" + product + "/reviews/me", author), 200).get("review");
+        assertEquals("PUBLISHED", own.get("status").asString());
+        assertTrue(own.get("statusReason").isNull());
+        var details = audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW", String.valueOf(review)).getLast().getDetails();
+        assertEquals("REVIEW_PUBLISH", audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW", String.valueOf(review)).getLast().getAction());
+        assertEquals("REJECTED", details.get("from"));
+
+        // Otomatik ret (moderated_by boş) de yayına alınabilir; artık yönetici kararı olarak işaretlenir.
+        long other = data.user("Oto", "Ret");
+        data.deliveredOrder(other, product);
+        long auto = data.review(product, other, 1, TEXT, "REJECTED");
+        jdbc.update("UPDATE product_reviews SET reject_reason = 'INAPPROPRIATE', reject_reasons = 'INAPPROPRIATE',"
+                + " filter_reasons = 'PROFANITY_SEVERE' WHERE id = ?", auto);
+        api.expect(api.post(actionUrl(auto, "publish"), data.publishBody(auto), admin), 200);
+        assertEquals(2, ratingCount());
+        assertEquals(admin, jdbc.queryForObject("SELECT moderated_by FROM product_reviews WHERE id = ?", Long.class, auto));
+        assertEquals(409, api.post(actionUrl(auto, "reject"), data.rejectBody(auto, "LINK"), admin).status(),
+                "yayındaki yorum reddedilmez (gizlenir)");
+    }
+
+    @Test
+    void oldSingleReasonRowsStillShowTheirReason() throws Exception {
+        long author = data.user("Eski", "Kayit");
+        long review = data.review(product, author, 2, TEXT, "REJECTED");
+        jdbc.update("UPDATE product_reviews SET reject_reason = 'CONTACT', reject_reasons = NULL WHERE id = ?", review);
+        JsonNode list = api.expect(api.get("/api/admin/reviews?productId=" + product + "&status=REJECTED", admin), 200);
+        assertEquals(List.of("CONTACT"), strings(list.get("items").get(0).get("rejectReasons")));
+    }
+
+    @Test
     void deletedAndMissingReviewsCannotBeModerated() throws Exception {
         long deleted = data.review(product, data.user("Berke", "Güz"), 5, TEXT, "DELETED");
         assertEquals(409, api.post(actionUrl(deleted, "hide"), "{\"note\":\"Not.\"}", admin).status());

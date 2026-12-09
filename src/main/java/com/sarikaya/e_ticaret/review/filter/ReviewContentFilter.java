@@ -8,10 +8,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Kural tabanlı yorum filtresi. Yorumu reddetmez: sonuç boş değilse yorum incelemeye (IN_REVIEW) düşer ve
- * yalnızca sebep kodları saklanır. Yakalanan metin hiçbir yerde saklanmaz ve loglanmaz.
+ * Kural tabanlı yorum filtresi. Sonuç boş değilse yorum incelemeye (IN_REVIEW) düşer; PROFANITY_SEVERE varsa
+ * ("kesin küfür" işaretli kelime) doğrudan reddedilir (ReviewService). Yalnızca sebep kodları saklanır. Yakalanan metin hiçbir yerde saklanmaz ve loglanmaz.
  * <ul>
- *   <li>PROFANITY: yasaklı kelime listesi. WORD tam kelime, PREFIX kelime başı ({@link TextNormalizer#forWords}
+ *   <li>PROFANITY / PROFANITY_SEVERE (kesin küfür işaretli kelime eşleşirse yalnız bu): yasaklı kelime listesi. WORD tam kelime, PREFIX kelime başı ({@link TextNormalizer#forWords}
  *       biçiminde: büyük/küçük harf, Türkçe harf, leet, benzer Kiril/Yunan harf, "s.a.l.a.k", "salaaak",
  *       görünmez karakter); EXACT tam kelime, Türkçe harfler korunarak ({@link TextNormalizer#forExactWords}).</li>
  *   <li>LINK: http(s)://, www., bilinen uzantılı alan adı (ornek.com, .com.tr, t.me/...), "nokta com",
@@ -83,7 +83,10 @@ public class ReviewContentFilter {
         }
         String basic = TextNormalizer.basic(text);
 
-        if (hasProfanity(text, terms)) {
+        FilterTerms.Hit profanity = profanity(text, terms);
+        if (profanity == FilterTerms.Hit.SEVERE) {
+            reasons.add(FilterReason.PROFANITY_SEVERE);
+        } else if (profanity == FilterTerms.Hit.MILD) {
             reasons.add(FilterReason.PROFANITY);
         }
         if (LINK.matcher(basic).find() || hasDomain(TextNormalizer.basicKeepCase(text))) {
@@ -101,20 +104,28 @@ public class ReviewContentFilter {
         return reasons;
     }
 
-    private static boolean hasProfanity(String text, FilterTerms terms) {
+    /** En ağır eşleşme; kesin küfür bulununca aramayı bırakır. */
+    private static FilterTerms.Hit profanity(String text, FilterTerms terms) {
+        FilterTerms.Hit hit = FilterTerms.Hit.NONE;
         for (String word : TextNormalizer.words(TextNormalizer.forWords(text))) {
-            if (!word.isEmpty() && terms.matchesToken(word)) {
-                return true;
+            if (!word.isEmpty()) {
+                hit = hit.max(terms.hitToken(word));
+                if (hit == FilterTerms.Hit.SEVERE) {
+                    return hit;
+                }
             }
         }
         if (terms.hasExactWords()) {
             for (String word : TextNormalizer.words(TextNormalizer.forExactWords(text))) {
-                if (!word.isEmpty() && terms.matchesExactToken(word)) {
-                    return true;
+                if (!word.isEmpty()) {
+                    hit = hit.max(terms.hitExactToken(word));
+                    if (hit == FilterTerms.Hit.SEVERE) {
+                        return hit;
+                    }
                 }
             }
         }
-        return false;
+        return hit;
     }
 
     private static boolean hasDomain(String keepCase) {

@@ -28,14 +28,16 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Admin yorum moderasyonu. Geçişler:
  * <ul>
  *   <li>hide: PUBLISHED → HIDDEN (not zorunlu)</li>
  *   <li>restore: HIDDEN → PUBLISHED</li>
- *   <li>publish: IN_REVIEW → PUBLISHED</li>
- *   <li>reject: IN_REVIEW → REJECTED (sebep zorunlu)</li>
+ *   <li>publish: IN_REVIEW ya da REJECTED → PUBLISHED (reddedilen yorumu da yayına alır, ret sebepleri temizlenir;
+ *       sahip isteği 2026-12-09)</li>
+ *   <li>reject: IN_REVIEW → REJECTED (en az bir sebep zorunlu; birden fazla seçilebilir)</li>
  * </ul>
  * Başka durumdan geçiş 409 INVALID_TRANSITION. Her geçiş kilit sırasını izler (ürün sayıları → yorum), sayıları
  * aynı transaction'da yeniden hesaplar ve AdminAudit kaydını aynı transaction'da yazar; biri başarısız olursa
@@ -129,7 +131,7 @@ public class ReviewModeration {
     @Transactional
     public AdminReviewItem hide(User admin, long reviewId, String rawNote) {
         String note = cleanNote(rawNote);
-        AdminReviewItem item = transition(admin, reviewId, null, ReviewStatus.PUBLISHED, ReviewStatus.HIDDEN,
+        AdminReviewItem item = transition(admin, reviewId, null, Set.of(ReviewStatus.PUBLISHED), ReviewStatus.HIDDEN,
                 "REVIEW_HIDE", null, review -> review.setHideNote(note));
         aiSummaries.suppressAfterHide(item.productId());
         return item;
@@ -137,26 +139,44 @@ public class ReviewModeration {
 
     @Transactional
     public AdminReviewItem restore(User admin, long reviewId) {
-        return transition(admin, reviewId, null, ReviewStatus.HIDDEN, ReviewStatus.PUBLISHED, "REVIEW_RESTORE", null,
+        return transition(admin, reviewId, null, Set.of(ReviewStatus.HIDDEN), ReviewStatus.PUBLISHED, "REVIEW_RESTORE", null,
                 review -> { });
     }
 
     @Transactional
     public AdminReviewItem publish(User admin, long reviewId, Instant expectedUpdatedAt) {
         requireVersion(expectedUpdatedAt);
-        return transition(admin, reviewId, expectedUpdatedAt, ReviewStatus.IN_REVIEW, ReviewStatus.PUBLISHED,
-                "REVIEW_PUBLISH", null,
-                review -> review.setPublishedAt(Instant.now()));
+        return transition(admin, reviewId, expectedUpdatedAt, Set.of(ReviewStatus.IN_REVIEW, ReviewStatus.REJECTED),
+                ReviewStatus.PUBLISHED, "REVIEW_PUBLISH", null,
+                review -> {
+                    review.setPublishedAt(Instant.now());
+                    review.setRejectReasonsFrom(null);
+                });
     }
 
     @Transactional
     public AdminReviewItem reject(User admin, long reviewId, RejectReason reason, Instant expectedUpdatedAt) {
-        if (reason == null) {
+        return reject(admin, reviewId, reason, null, expectedUpdatedAt);
+    }
+
+    /** reason (eski tek alan) ve reasons birleştirilir; tekrarlar atılır, enum sırasına konur. */
+    @Transactional
+    public AdminReviewItem reject(User admin, long reviewId, RejectReason reason, List<RejectReason> reasons,
+                                  Instant expectedUpdatedAt) {
+        java.util.EnumSet<RejectReason> all = java.util.EnumSet.noneOf(RejectReason.class);
+        if (reason != null) {
+            all.add(reason);
+        }
+        if (reasons != null) {
+            reasons.stream().filter(java.util.Objects::nonNull).forEach(all::add);
+        }
+        if (all.isEmpty()) {
             throw ReviewException.badRequest("INVALID_REJECT_REASON", "Lütfen bir reddetme sebebi seçin.");
         }
         requireVersion(expectedUpdatedAt);
-        return transition(admin, reviewId, expectedUpdatedAt, ReviewStatus.IN_REVIEW, ReviewStatus.REJECTED,
-                "REVIEW_REJECT", reason, review -> review.setRejectReason(reason));
+        String codes = all.stream().map(Enum::name).collect(java.util.stream.Collectors.joining(","));
+        return transition(admin, reviewId, expectedUpdatedAt, Set.of(ReviewStatus.IN_REVIEW), ReviewStatus.REJECTED,
+                "REVIEW_REJECT", codes, review -> review.setRejectReasonsFrom(all));
     }
 
     private static void requireVersion(Instant expectedUpdatedAt) {
@@ -170,13 +190,14 @@ public class ReviewModeration {
      *             onaylanmaz). Gizleme ve geri almada null: gizleme koruyucudur (sahibi art arda düzenleyerek
      *             kaçamasın), gizli yorumu da sahibi düzenleyemez.
      */
-    private AdminReviewItem transition(User admin, long reviewId, Instant seen, ReviewStatus from, ReviewStatus to,
-                                       String action, RejectReason reason, java.util.function.Consumer<ProductReview> change) {
+    private AdminReviewItem transition(User admin, long reviewId, Instant seen, Set<ReviewStatus> allowed, ReviewStatus to,
+                                       String action, String reasons, java.util.function.Consumer<ProductReview> change) {
         // Kilitten önce yalnızca ürün id'si okunur (varlık oturuma yüklenmez); durum kilitten sonra taze okunur.
         long productId = reviews.findKeysById(reviewId).orElseThrow(ReviewException::reviewNotFound).getProductId();
         stats.lockStats(productId);
         ProductReview review = reviews.findByIdForUpdate(reviewId).orElseThrow(ReviewException::reviewNotFound);
-        if (review.getStatus() != from || (seen != null && !seen.equals(review.getUpdatedAt()))) {
+        ReviewStatus from = review.getStatus();
+        if (!allowed.contains(from) || (seen != null && !seen.equals(review.getUpdatedAt()))) {
             throw ReviewException.conflict("INVALID_TRANSITION",
                     "Bu değerlendirme değişmiş; sayfayı yenileyip tekrar deneyin.");
         }
@@ -192,8 +213,9 @@ public class ReviewModeration {
         details.put("from", from.name());
         details.put("to", to.name());
         details.put("productId", review.getProductId());
-        if (reason != null) {
-            details.put("reason", reason.name());
+        if (reasons != null) {
+            details.put("reason", reasons.split(",")[0]);
+            details.put("reasons", reasons);
         }
         audit.record(admin.getId(), action, TARGET_TYPE, String.valueOf(reviewId), details);
         return jdbc.queryForObject(SELECT + " WHERE r.id = :id", new MapSqlParameterSource("id", reviewId),
@@ -244,7 +266,7 @@ public class ReviewModeration {
 
     private static final String SELECT = """
             SELECT r.id, r.product_id, p.name AS product_name, r.rating, r.body, r.display_name,
-                   r.display_name_mode, r.status, r.filter_reasons, r.reject_reason, r.hide_note, r.helpful_count,
+                   r.display_name_mode, r.status, r.filter_reasons, r.reject_reason, r.reject_reasons, r.hide_note, r.helpful_count,
                    r.created_at, r.edited_at, r.moderated_at, r.updated_at,
                    %s AS purchase_valid,
                    u.id AS user_id, u.username, u.first_name, u.last_name, u.email
@@ -259,11 +281,20 @@ public class ReviewModeration {
                 rs.getInt("rating"), rs.getString("body"), rs.getString("display_name"),
                 rs.getString("display_name_mode"), rs.getString("status"),
                 reasons == null || reasons.isBlank() ? List.of() : Arrays.asList(reasons.split(",")),
-                rs.getString("reject_reason"), rs.getString("hide_note"), rs.getInt("helpful_count"),
+                rs.getString("reject_reason"), codes(rs.getString("reject_reasons"), rs.getString("reject_reason")),
+                rs.getString("hide_note"), rs.getInt("helpful_count"),
                 instant(rs, "created_at"), instant(rs, "edited_at"), instant(rs, "moderated_at"), instant(rs, "updated_at"),
                 rs.getBoolean("purchase_valid"),
                 new AdminReviewUser(rs.getLong("user_id"), rs.getString("username"), rs.getString("first_name"),
                         rs.getString("last_name"), rs.getString("email")));
+    }
+
+    /** Virgüllü kod listesi; boşsa eski tek alan (V40 öncesi kayıt), o da yoksa boş liste. */
+    private static List<String> codes(String csv, String single) {
+        if (csv != null && !csv.isBlank()) {
+            return Arrays.asList(csv.split(","));
+        }
+        return single == null ? List.of() : List.of(single);
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

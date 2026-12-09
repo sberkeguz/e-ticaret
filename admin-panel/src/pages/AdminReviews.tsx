@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import ConfirmDialog from "../components/ConfirmDialog";
 import ReviewStars from "../components/reviews/ReviewStars";
 import {
-    MATCH_TYPE_LABELS, type AdminReviewQuery, addFilterTerm, deleteFilterTerm, fetchAdminReviews, fetchFilterTerms, filterReasonLabel, hideReview,
+    MATCH_TYPE_LABELS, type AdminReviewQuery, addFilterTerm, deleteFilterTerm, setFilterTermSevere, fetchAdminReviews, fetchFilterTerms, filterReasonLabel, hideReview,
     notifyPendingChanged, publishReview, rejectReview, restoreReview,
 } from "../adminReviews";
 import { CONFLICT_MESSAGE, REJECT_REASON_LABELS, STATUS_BADGES, STATUS_LABELS, formatReviewDate, parseStar, request, type ApiResult, type Loadable } from "../reviews";
@@ -87,7 +87,7 @@ function ReviewModeration() {
     const [busyId, setBusyId] = useState<number | null>(null);
     const [dialog, setDialog] = useState<Dialog>(null);
     const [note, setNote] = useState("");
-    const [reason, setReason] = useState<RejectReason | "">("");
+    const [reasons, setReasons] = useState<RejectReason[]>([]);
     const [dialogError, setDialogError] = useState("");
     /** Çift tıklamada ikinci istek gitmesin diye (durum güncellemesi bir sonraki çizimde görünür). */
     const busyRef = useRef(false);
@@ -165,7 +165,7 @@ function ReviewModeration() {
 
     const openDialog = (next: Dialog) => {
         setNote("");
-        setReason("");
+        setReasons([]);
         setDialogError("");
         setDialog(next);
     };
@@ -173,10 +173,10 @@ function ReviewModeration() {
     const confirmDialog = async () => {
         if (!dialog) return;
         if (dialog.kind === "hide" && !note.trim()) { setDialogError("Lütfen gizleme sebebini yazın."); return; }
-        if (dialog.kind === "reject" && !reason) { setDialogError("Lütfen bir ret sebebi seçin."); return; }
+        if (dialog.kind === "reject" && reasons.length === 0) { setDialogError("Lütfen bir ret sebebi seçin."); return; }
         const { review } = dialog;
         setDialogError("");
-        const result = await run(review, () => (dialog.kind === "hide" ? hideReview(review.id, note.trim()) : rejectReview(review.id, reason as RejectReason, review.updatedAt)), true);
+        const result = await run(review, () => (dialog.kind === "hide" ? hideReview(review.id, note.trim()) : rejectReview(review.id, REJECT_REASONS.filter((value) => reasons.includes(value)), review.updatedAt)), true);
         if (!result) return;
         if (result.ok || result.status === 409) { setDialog(null); return; }
         // Sunucu ya da ağ hatası: pencere açık kalır, yazılan not ve seçim korunur, hata pencerede görünür.
@@ -276,10 +276,12 @@ function ReviewModeration() {
                         </label>
                     ) : (
                         <fieldset className="review-name-options" style={{ border: 0, padding: 0, margin: 0 }}>
-                            <legend className="field-label">Ret sebebi</legend>
+                            <legend className="field-label">Ret sebepleri (birden fazla seçilebilir)</legend>
                             {REJECT_REASONS.map((value) => (
                                 <label key={value} className="review-name-option">
-                                    <input type="radio" name="rejectReason" value={value} checked={reason === value} onChange={() => setReason(value)} />
+                                    <input type="checkbox" name="rejectReason" value={value} checked={reasons.includes(value)}
+                                        onChange={(event) => setReasons((current) => event.target.checked
+                                            ? [...current, value] : current.filter((item) => item !== value))} />
                                     <span>{REJECT_REASON_LABELS[value]}</span>
                                 </label>
                             ))}
@@ -304,7 +306,8 @@ interface ReviewRowProps {
 function ReviewRow({ review, busy, onHide, onRestore, onPublish, onReject }: ReviewRowProps) {
     const { user } = review;
     const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ");
-    const reject = review.rejectReason ? REJECT_REASON_LABELS[review.rejectReason] : null;
+    const rejectCodes = review.rejectReasons && review.rejectReasons.length > 0 ? review.rejectReasons : review.rejectReason ? [review.rejectReason] : [];
+    const reject = rejectCodes.length > 0 ? rejectCodes.map((code) => REJECT_REASON_LABELS[code] ?? "diğer").join(", ") : null;
     return (
         <tr>
             <td>
@@ -335,6 +338,7 @@ function ReviewRow({ review, busy, onHide, onRestore, onPublish, onReject }: Rev
                 <div className="button-row">
                     {review.status === "PUBLISHED" && <button className="button button-danger button-small" type="button" disabled={busy} onClick={onHide}>Gizle</button>}
                     {review.status === "HIDDEN" && <button className="button button-quiet button-small" type="button" disabled={busy} onClick={onRestore}>Geri al</button>}
+                    {review.status === "REJECTED" && <button className="button button-primary button-small" type="button" disabled={busy} onClick={onPublish}>Yayımla</button>}
                     {review.status === "IN_REVIEW" && (
                         <>
                             <button className="button button-primary button-small" type="button" disabled={busy} onClick={onPublish}>Yayımla</button>
@@ -353,6 +357,8 @@ function FilterTerms() {
     const [version, setVersion] = useState(0);
     const [term, setTerm] = useState("");
     const [matchType, setMatchType] = useState<FilterMatchType>("WORD");
+    const [severe, setSevere] = useState(false);
+    const [toggling, setToggling] = useState<number | null>(null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const [removing, setRemoving] = useState<ReviewFilterTerm | null>(null);
@@ -371,10 +377,20 @@ function FilterTerms() {
         if (!value) { setError("Lütfen bir kelime yazın."); return; }
         setSaving(true);
         setError("");
-        const result = await addFilterTerm(value, matchType);
+        const result = await addFilterTerm(value, matchType, severe);
         setSaving(false);
         if (!result.ok) { setError(result.message); return; }
         setTerm("");
+        setSevere(false);
+        setVersion((current) => current + 1);
+    };
+
+    const toggleSevere = async (item: ReviewFilterTerm) => {
+        setToggling(item.id);
+        setError("");
+        const result = await setFilterTermSevere(item.id, !item.severe);
+        setToggling(null);
+        if (!result.ok) setError(result.message);
         setVersion((current) => current + 1);
     };
 
@@ -390,7 +406,7 @@ function FilterTerms() {
 
     return (
         <section className="surface surface-pad">
-            <p className="section-caption">Bu listedeki kelimeleri içeren yorumlar yayımlanmaz, incelemeye düşer. Değişiklik en geç bir dakika içinde geçerli olur.</p>
+            <p className="section-caption">Bu listedeki kelimeleri içeren yorumlar yayımlanmaz, incelemeye düşer. "Kesin küfür" işaretli kelime geçen yorum ise size sorulmadan reddedilir; yazan düzeltip yeniden gönderebilir. Değişiklik en geç bir dakika içinde geçerli olur ve daha önce gelen yorumlara dokunmaz.</p>
             <form className="admin-reviews-filters" onSubmit={(event) => { event.preventDefault(); void add(); }}>
                 <label className="field" htmlFor={termId}>
                     <span className="field-label">Kelime</span>
@@ -402,6 +418,9 @@ function FilterTerms() {
                         {(Object.keys(MATCH_TYPE_LABELS) as FilterMatchType[]).map((value) => <option key={value} value={value}>{MATCH_TYPE_LABELS[value]}</option>)}
                     </select>
                 </label>
+                <label className="store-check">
+                    <input type="checkbox" checked={severe} onChange={(event) => setSevere(event.target.checked)} /> Kesin küfür (sorulmadan reddet)
+                </label>
                 <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Ekleniyor…" : "Ekle"}</button>
             </form>
             {error && <p className="error-banner" role="alert">{error}</p>}
@@ -411,15 +430,22 @@ function FilterTerms() {
             {terms.status === "ready" && terms.data.length > 0 && (
                 <div className="table-wrap">
                     <table className="data-table">
-                        <thead><tr><th>Kelime</th><th>Eşleşme</th><th>Durum</th><th>Eklenme</th><th>İşlem</th></tr></thead>
+                        <thead><tr><th>Kelime</th><th>Eşleşme</th><th>Yorum ne olur</th><th>Durum</th><th>Eklenme</th><th>İşlem</th></tr></thead>
                         <tbody>
                             {terms.data.map((item) => (
                                 <tr key={item.id}>
                                     <td>{item.term}</td>
                                     <td>{MATCH_TYPE_LABELS[item.matchType] ?? "Diğer"}</td>
+                                    <td>{item.severe ? "Sorulmadan reddedilir" : "İncelemeye düşer"}</td>
                                     <td>{item.active ? "Etkin" : "Pasif"}</td>
                                     <td>{formatReviewDate(item.createdAt)}</td>
-                                    <td><button className="button button-danger button-small" type="button" onClick={() => setRemoving(item)}>Sil</button></td>
+                                    <td><div className="button-row">
+                                        <button className="button button-small" type="button" disabled={toggling === item.id}
+                                            onClick={() => { void toggleSevere(item); }}>
+                                            {item.severe ? "İncelemeye gönder" : "Kesin küfür yap"}
+                                        </button>
+                                        <button className="button button-danger button-small" type="button" onClick={() => setRemoving(item)}>Sil</button>
+                                    </div></td>
                                 </tr>
                             ))}
                         </tbody>

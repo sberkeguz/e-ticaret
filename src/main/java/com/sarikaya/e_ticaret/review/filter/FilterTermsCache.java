@@ -53,7 +53,7 @@ public class FilterTermsCache {
             }
             try {
                 FilterTerms loaded = FilterTerms.of(repository.findAllByActiveTrue().stream()
-                        .map(t -> new FilterTerms.Term(t.getTerm(), t.getMatchType()))
+                        .map(t -> new FilterTerms.Term(t.getTerm(), t.getMatchType(), t.isSevere()))
                         .toList());
                 snapshot = new Snapshot(loaded, now.plus(TTL));
                 return loaded;

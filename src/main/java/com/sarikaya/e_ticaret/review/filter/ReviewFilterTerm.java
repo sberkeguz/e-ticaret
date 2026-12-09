@@ -30,6 +30,9 @@ public class ReviewFilterTerm {
 
     @Column(nullable = false)
     private boolean active = true;
+    /** Kesin küfür: eşleşen yorum yöneticiye sorulmadan reddedilir (sahip kararı 2026-12-09). */
+    @Column(nullable = false)
+    private boolean severe = false;
 
     @Column(nullable = false)
     private Instant createdAt = Instant.now();

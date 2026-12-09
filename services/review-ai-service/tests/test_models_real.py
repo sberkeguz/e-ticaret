@@ -53,9 +53,19 @@ class RealModelTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(self.m.analyze(2, text)["offensive"])
 
-    def test_three_stars_skip_sentiment(self):
-        o = self.m.analyze(3, "Fena değil")
-        self.assertIsNone(o["sentimentPositive"])
+    def test_three_stars_plain_text_not_flagged(self):
+        for text in ("Fena değil, fiyatına göre idare eder.", "Ortalama bir ürün, ne iyi ne kötü."):
+            with self.subTest(text=text):
+                o = self.m.analyze(3, text)
+                self.assertIsNotNone(o["sentimentPositive"])
+                self.assertFalse(o["sentimentMismatch"])
+
+    def test_three_stars_extreme_text_flagged(self):
+        # Sahip kararı 2026-12-09: 3 yıldızda çok olumsuz ya da çok olumlu metin kuyruğa düşer.
+        for text in ("Rezalet bir alışveriş, kutudan kırık çıktı, paramı çöpe attım.",
+                     "Mükemmel, bayıldım, hayatımda aldığım en güzel ürün, herkese tavsiye ederim."):
+            with self.subTest(text=text):
+                self.assertTrue(self.m.analyze(3, text)["sentimentMismatch"])
 
     def test_embed_keeps_input_order(self):
         # embed metinleri uzunluğa göre sıralayıp işler; sonuç yine girdi sırasında olmalı ve tek tek

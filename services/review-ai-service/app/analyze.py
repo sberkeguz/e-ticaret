@@ -4,6 +4,11 @@ Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
   duygu-berturk-v2b   3 sınıf (0 olumsuz, 1 olumlu, 2 karışık); softmax[1] = olumlu olasılığı.
                       Yıldıza ters olasılık (1-2 yıldız: olumlu, 4-5: olumsuz) SENTIMENT_THRESHOLD ile karşılaştırılır;
                       karışık yorum ("güzel ama kamerası kötü") ters sayılmaz.
+                      3 yıldız (sahip kararı 2026-12-09): metin çok olumsuz YA DA çok olumlu ise
+                      sentimentMismatch: olumsuz >= THREE_STAR_NEGATIVE ya da olumlu >= THREE_STAR_POSITIVE. Olumlu
+                      eşik daha düşük, çünkü model olumluya en çok ~0.96 verir (5 yıldızların ortancası 0.91),
+                      olumsuza 0.99'a kadar. Etiketli 808 üç yıldızlı yorumda 64 olumsuz + 10 olumlu (%9) işaretlenir;
+                      tüm yorumlarda kuyruk ~%1.8 büyür.
   celiski-berturk-v7  2 sınıf, girdi çifti ("{y} yıldız", metin); P(çelişki) = mismatchScore,
                       MISMATCH_THRESHOLD ile karşılaştırılır.
   kufur-berturk-v1    2 sınıf (0 temiz, 1 kötü: küfür, hakaret, nefret, tehdit, cinsel); softmax[1] = offensiveScore,
@@ -32,9 +37,11 @@ MISMATCH = ("celiski-berturk-v7",)
 TOPIC = "konu-berturk-v6"
 OFFENSIVE = "kufur-berturk-v1"
 NAMES = (SENTIMENT, *MISMATCH, TOPIC, OFFENSIVE)
-VERSION = "duygu-v2b+celiski-v7+konu-v6+kufur-v1"
+VERSION = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1"
 MISMATCH_THRESHOLD = 0.65
 SENTIMENT_THRESHOLD = 0.35
+THREE_STAR_NEGATIVE = 0.95
+THREE_STAR_POSITIVE = 0.90
 
 
 class Models:
@@ -84,17 +91,17 @@ class Models:
         pair = self._enc([text], [f"{rating} yıldız"])
         mismatch_score = sum(float(m(**pair).logits.softmax(-1)[0, 1]) for m in self.mismatch) / len(self.mismatch)
         plain = self._enc([text])
-        if rating == 3:
-            positive, sentiment_mismatch = None, False  # 3 yıldızda duygu modeli karar vermez
+        p = self.sentiment(**plain).logits.softmax(-1)[0]
+        positive = float(p[1])
+        if rating == 3:  # orta puan: yalnız uç metin (çok olumsuz ya da çok olumlu) çelişkidir
+            sentiment_mismatch = float(p[0]) >= THREE_STAR_NEGATIVE or positive >= THREE_STAR_POSITIVE
         else:
-            p = self.sentiment(**plain).logits.softmax(-1)[0]
-            positive = float(p[1])
             opposite = positive if rating <= 2 else float(p[0])  # karışık (p[2]) hiçbir yöne sayılmaz
             sentiment_mismatch = opposite >= self.sentiment_threshold
         probs = self.topic(**plain).logits.sigmoid()[0].tolist()
         topics = [c for c, p, e in zip(self.topic_codes, probs, self.topic_thresholds) if p >= e]
         offensive = float(self.offensive(**plain).logits.softmax(-1)[0, 1])
-        return {"sentimentPositive": None if positive is None else round(positive, 6),
+        return {"sentimentPositive": round(positive, 6),
                 "sentimentMismatch": bool(sentiment_mismatch),
                 "mismatchScore": round(mismatch_score, 6),
                 "modelMismatch": mismatch_score >= self.mismatch_threshold,

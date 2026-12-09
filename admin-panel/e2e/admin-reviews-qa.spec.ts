@@ -108,7 +108,7 @@ test("QA-AG2: yönetici ekranında ürün adı, kullanıcı, görünen isim, met
     const { state } = await openAdmin(page, [], (mock) => {
         mock.reviews.planned.push({ key: "GET /api/admin/reviews", answer: { status: 200, body: { items: [item], page: 0, size: 20, totalItems: 1, totalPages: 1 } } });
         mock.reviews.planned.push({ key: "GET /api/admin/reviews", answer: { status: 200, body: { items: [item], page: 0, size: 20, totalItems: 1, totalPages: 1 } } });
-        mock.reviews.filterTerms = [{ id: 1, term: payload, matchType: "WORD", active: true, createdAt: "2026-11-20T09:00:00Z" }];
+        mock.reviews.filterTerms = [{ id: 1, term: payload, matchType: "WORD", active: true, severe: false, createdAt: "2026-11-20T09:00:00Z" }];
     });
     await expect(page.getByRole("link", { name: `Ürün ${payload}` })).toBeVisible();
     await expect(page.locator("tbody")).toContainText(`Not ${payload}`);

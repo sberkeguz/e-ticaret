@@ -52,9 +52,23 @@ public class ProductReview {
     @Column(length = 200)
     private String filterReasons;
 
+    /** İlk (sıradaki en önemli) ret sebebi; eski alan, rejectReasons ile birlikte yazılır. */
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private RejectReason rejectReason;
+
+    /** Bütün ret sebepleri, virgülle ayrılmış ve enum sırasında (ör. "LINK,INAPPROPRIATE"). */
+    @Column(length = 60)
+    private String rejectReasons;
+
+    /** Ret sebeplerini yazar (boş/null ise ikisini de temizler). */
+    public void setRejectReasonsFrom(java.util.Collection<RejectReason> reasons) {
+        java.util.List<RejectReason> sorted = reasons == null ? java.util.List.of()
+                : reasons.stream().filter(java.util.Objects::nonNull).distinct().sorted().toList();
+        this.rejectReason = sorted.isEmpty() ? null : sorted.getFirst();
+        this.rejectReasons = sorted.isEmpty() ? null
+                : sorted.stream().map(Enum::name).collect(java.util.stream.Collectors.joining(","));
+    }
 
     /** Admin'in gizleme notu; yalnızca admin ekranında görünür. */
     @Column(length = 500)
