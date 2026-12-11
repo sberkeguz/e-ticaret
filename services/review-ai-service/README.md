@@ -269,3 +269,23 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   ~97 sn, 5000 yorum ~238 sn. Tüketici bu sürede mesajı tutar; süre RabbitMQ heartbeat'ten (600 sn) kısa kalmalı.
 - Backend tarafı `review-ai.analysis.enabled=true` ile açılır (varsayılan kapalı).
 - Testler: `python -m unittest` (model ve RabbitMQ gerekmez). Gerçek model testleri için `REVIEW_AI_TEST_MODELS=<model klasörü>`.
+
+## Özet yazarı: OpenRouter ya da Claude (geçici)
+
+Kendi özet modelimiz hazır olana kadar özeti dış bir model yazar (`app/summarize.py`, `SummaryConsumer`).
+Şimdilik seçilen: OpenRouter ücretsiz modeli (sahip kararı 2026-12-11).
+
+- OpenRouter: `.env`'de `SUMMARY_WRITER=openrouter`, `OPENROUTER_API_KEY=...`; model `OPENROUTER_MODEL`
+  (varsayılan `meta/muse-ember-1.1:free`; Gemma ücretsiz havuzu 2026-12-11 sürekli dolu çıktı). Ücretsiz modellerin günlük sınırı dolunca olay
+  `MODEL_UNAVAILABLE` + `retryable` olur. Giden yorumlar zaten sitede herkese açık olduğundan, ücretsiz
+  uçların girdiyi saklaması kabul edildi (sahip kararı 2026-12-11).
+Duygu, çelişki, konu ve küfür analizi yine kendi modellerimizde kalır.
+
+- Model değiştirilirse yeni modelin yapılandırılmış çıktıyı (json_schema) desteklediği kontrol edilmeli.
+- Claude: `.env`'de `SUMMARY_WRITER=claude` ve `ANTHROPIC_API_KEY=...` (anahtarı sahip koyar; koda/loga girmez).
+  Site tarafı ayrıca `REVIEW_AI_ENABLED=true` ister. İkisi de varsayılan kapalı.
+- Model `CLAUDE_MODEL` (varsayılan `claude-sonnet-5-5`, sahip kararı 2026-12-11), düşünme düzeyi `CLAUDE_EFFORT` (varsayılan `low`).
+- Yorumlar modele JSON veri olarak gider; çıktı JSON şemasıyla alınır, sonra temizlenir (markdown, satır sonu,
+  yasak karakter atılır; bağlantı/e-posta/telefon/HTML varsa `ReviewSummaryFailed`).
+- Claude'un yazdığı özetler kendi modelimizin eğitim verisine **katılmaz** (Anthropic kullanım koşulları).
+- Testler: `python -m unittest tests.test_summary` (gerçek API çağrısı yok).

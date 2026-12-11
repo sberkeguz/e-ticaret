@@ -14,6 +14,7 @@ import threading
 import pika
 
 from . import messages as m
+from . import summarize
 from .discover import propose
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ EXCHANGE = "reviews"
 
 
 class Consumer:
+    queue = QUEUE
+
     def __init__(self, url, models):
         self.url, self.models = url, models
         self.stop = threading.Event()
@@ -35,12 +38,12 @@ class Consumer:
         params.blocked_connection_timeout = 300
         self.conn = pika.BlockingConnection(params)
         self.ch = self.conn.channel()
-        self.ch.queue_declare(QUEUE, passive=True)
+        self.ch.queue_declare(self.queue, passive=True)
         self.ch.exchange_declare(EXCHANGE, passive=True)
         self.ch.confirm_delivery()
         self.ch.basic_qos(prefetch_count=1)
         self.connected.set()
-        log.info("RabbitMQ bağlandı, %s dinleniyor", QUEUE)
+        log.info("RabbitMQ bağlandı, %s dinleniyor", self.queue)
 
     def _publish(self, event, routing_key):
         self.ch.basic_publish(EXCHANGE, routing_key, json.dumps(event, ensure_ascii=False).encode("utf-8"),
@@ -87,7 +90,7 @@ class Consumer:
         while not self.stop.is_set():
             try:
                 self._connect()
-                for method, props, body in self.ch.consume(QUEUE, inactivity_timeout=1):
+                for method, props, body in self.ch.consume(self.queue, inactivity_timeout=1):
                     if self.stop.is_set():
                         break
                     if method is not None:
@@ -95,6 +98,8 @@ class Consumer:
                 self.ch.cancel()
             except pika.exceptions.AMQPError as e:
                 log.warning("RabbitMQ bağlantı hatası: %s; 5 sn sonra yeniden", type(e).__name__)
+            except Exception as e:  # noqa: BLE001 - beklenmeyen hata thread'i öldürmesin; mesaj ack'siz geri döner
+                log.error("tüketici hatası (%s): %s; 5 sn sonra yeniden", self.queue, type(e).__name__)
             finally:
                 self.connected.clear()
                 try:
@@ -103,3 +108,19 @@ class Consumer:
                 except pika.exceptions.AMQPError:
                     pass
             self.stop.wait(5)
+
+
+class SummaryConsumer(Consumer):
+    """review-ai.summary-requests tüketicisi: özeti writer (OpenRouter ya da Claude) yazar. Kurallar yukarıdakiyle aynı."""
+    queue = "review-ai.summary-requests"
+
+    def __init__(self, url, writer):
+        super().__init__(url, None)
+        self.writer = writer
+
+    def handle(self, body):
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise m.InvalidCommand("JSON değil") from e
+        return summarize.handle(parsed, self.writer)

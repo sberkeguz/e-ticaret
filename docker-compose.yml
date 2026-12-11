@@ -265,6 +265,15 @@
         OMP_NUM_THREADS: "1"
         # Model dosyaları adlı birimde durur; konteyner yeniden kurulunca yeniden indirilmez.
         MODEL_DIR: /models
+        # Yorum özeti (geçici, kendi modelimiz hazır olana kadar): "openrouter" (ücretsiz model, sahip kararı
+        # 2026-12-11) ya da "claude"; varsayılan kapalı. Anahtarlar yalnız .env'de durur (sahip koyar).
+        # Site tarafı da ayrıca REVIEW_AI_ENABLED ile açılır.
+        SUMMARY_WRITER: ${SUMMARY_WRITER:-off}
+        OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+        OPENROUTER_MODEL: ${OPENROUTER_MODEL:-meta/muse-ember-1.1:free}
+        ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+        CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-sonnet-5-5}
+        CLAUDE_EFFORT: ${CLAUDE_EFFORT:-low}
       ports:
         # Yalnızca bu bilgisayardan erişilir (sağlık uçları /health/live, /health/ready).
         - "127.0.0.1:8083:8083"
