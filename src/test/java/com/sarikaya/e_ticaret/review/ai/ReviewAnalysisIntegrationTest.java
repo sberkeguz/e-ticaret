@@ -191,6 +191,81 @@ class ReviewAnalysisIntegrationTest {
     }
 
     @Test
+    void offProductReviewIsPulledButOldOnesAndGeneralTopicsStay() throws Exception {
+        // Sahip kararı 2026-12-11: telefona yalnız "lezzet" konulu yorum admin kuyruğuna; ret yok.
+        Long phoneCategory = jdbc.queryForObject("INSERT INTO categories (name) VALUES ('Telefon test') RETURNING id", Long.class);
+        try {
+            jdbc.update("INSERT INTO product_categories (product_id, category_id) VALUES (?, ?)", product, phoneCategory);
+            jdbc.update("UPDATE review_topics SET product_types = 'gıda' WHERE code = ?", codes.get(0));
+            jdbc.update("UPDATE review_topics SET product_types = 'telefon, elektronik' WHERE code = ?", codes.get(1));
+            long author = data.user("Yazan", "Kişi");
+            long orange = data.review(product, author, 5, "Şimdiye kadar yediğim en tatlı portakallar.", "PUBLISHED");
+            long battery = review(4, "Bataryası iyi ama portakal gibi turuncu.");
+            long general = review(4, "Tadı güzel, kargo da hızlıydı.");
+
+            handler.handle(analyzed(orange, false, false, List.of(codes.get(0))));
+            handler.handle(analyzed(battery, false, false, List.of(codes.get(0), codes.get(1))));
+            handler.handle(analyzed(general, false, false, List.of(codes.get(0), codes.get(2)))); // genel konu var
+
+            assertEquals("IN_REVIEW", status(orange));
+            assertEquals("AI_OFF_PRODUCT", reasons(orange));
+            assertEquals("AI_OFF_PRODUCT", pendingItem(orange).get("filterReasons").get(0).asString());
+            assertEquals("PUBLISHED", status(battery));
+            assertEquals("PUBLISHED", status(general));
+            // Telefonda "gıda" konusu süzgeçte görünmez; elektronik ve genel konu görünür.
+            JsonNode topicList = api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200);
+            assertFalse(topicList.toString().contains(codes.get(0)), topicList.toString());
+            assertTrue(topicList.toString().contains("Test konu " + codes.get(1)), topicList.toString());
+            assertTrue(topicList.toString().contains("Test konu " + codes.get(2)), topicList.toString());
+
+            // Yazan aynı metni yeniden kaydederse incelemede kalır.
+            api.expect(api.put("/api/reviews/" + orange,
+                    api.body(5, "Şimdiye kadar yediğim en tatlı portakallar.", "INITIALS"), author), 200);
+            assertEquals("IN_REVIEW", status(orange));
+            assertEquals("AI_OFF_PRODUCT", reasons(orange));
+
+            // Admin yayımlarsa aynı sürüm yeniden çekilmez.
+            jdbc.update("UPDATE product_reviews SET status = 'PUBLISHED', moderated_at = now() + interval '1 second' WHERE id = ?", orange);
+            handler.handle(analyzed(orange, false, false, List.of(codes.get(0))));
+            assertEquals("PUBLISHED", status(orange));
+
+            // Önceden analiz edilmiş yorum, model değişince yapılan yeniden analizde çekilmez.
+            long old = review(5, "Portakallar çok sulu.");
+            jdbc.update("UPDATE product_reviews SET analysis_input = md5(rating || ':' || body) WHERE id = ?", old);
+            handler.handle(analyzed(old, false, false, List.of(codes.get(0))));
+            assertEquals("PUBLISHED", status(old));
+        } finally {
+            jdbc.update("DELETE FROM product_categories WHERE category_id = ?", phoneCategory);
+            jdbc.update("DELETE FROM categories WHERE id = ?", phoneCategory);
+        }
+    }
+
+    @Test
+    void offProductReasonIsAddedToReviewAlreadyPulledAsOffensive() throws Exception {
+        Long phoneCategory = jdbc.queryForObject("INSERT INTO categories (name) VALUES ('Telefon test') RETURNING id", Long.class);
+        try {
+            jdbc.update("INSERT INTO product_categories (product_id, category_id) VALUES (?, ?)", product, phoneCategory);
+            jdbc.update("UPDATE review_topics SET product_types = 'gıda' WHERE code = ?", codes.get(0));
+            long r = review(1, "Mal mısınız, portakallar çürük geldi.");
+            handler.handle(new ReviewAnalysisEvent.Analyzed(UUID.randomUUID().toString(), r, hash(r),
+                    0.5, false, 0.1, false, List.of(codes.get(0)), "test-v1", 0.97, true));
+            assertEquals("IN_REVIEW", status(r));
+            assertEquals("AI_OFFENSIVE,AI_OFF_PRODUCT", reasons(r));
+        } finally {
+            jdbc.update("DELETE FROM product_categories WHERE category_id = ?", phoneCategory);
+            jdbc.update("DELETE FROM categories WHERE id = ?", phoneCategory);
+        }
+    }
+
+    @Test
+    void offProductNeedsKnownProductType() throws Exception {
+        jdbc.update("UPDATE review_topics SET product_types = 'gıda' WHERE code = ?", codes.get(0));
+        long r = review(5, "Şimdiye kadar yediğim en tatlı portakallar.");
+        handler.handle(analyzed(r, false, false, List.of(codes.get(0))));
+        assertEquals("PUBLISHED", status(r)); // test ürününün kategorisi yok: tür bilinmiyor
+    }
+
+    @Test
     void adminApprovedVersionIsNotPulledAgainButEditIsCheckedAgain() throws Exception {
         long r = review(5, "Ulan çok güzel ürün, sağ olun.");
         handler.handle(offensive(r, 0.9, true));

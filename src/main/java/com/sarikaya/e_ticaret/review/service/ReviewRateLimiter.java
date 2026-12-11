@@ -27,7 +27,8 @@ public class ReviewRateLimiter {
     static final Duration WINDOW = Duration.ofSeconds(60);
 
     public enum Action {
-        WRITE(5),
+        // SINIRSIZ YORUM (sahip kararı 2026-12-11): yazma sınırı kaldırıldı. Geri almak için: WRITE(5),
+        WRITE(Integer.MAX_VALUE),
         VOTE(30);
 
         private final int limit;

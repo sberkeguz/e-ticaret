@@ -236,6 +236,7 @@ export const REJECT_REASON_LABELS: Record<RejectReason, string> = {
     CONTACT: "kişisel iletişim bilgisi içeriyor",
     INAPPROPRIATE: "uygunsuz ifade",
     FORMAT: "okunması zor biçim",
+    OFF_PRODUCT: "ürünle ilgisiz",
 };
 
 /**

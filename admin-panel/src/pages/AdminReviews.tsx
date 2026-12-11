@@ -331,7 +331,9 @@ function ReviewRow({ review, busy, onHide, onRestore, onPublish, onReject }: Rev
                     {review.filterReasons.length > 0 && <span>Filtre: {review.filterReasons.map(filterReasonLabel).join(", ")}</span>}
                     {reject && <span>Ret sebebi: {reject}</span>}
                     {review.hideNote && <span>Gizleme notu: {review.hideNote}</span>}
-                    {!review.purchaseValid && <span><span className="badge badge-red">Satın alma geçersiz (iptal/iade)</span></span>}
+                    {/* SATIN ALMA ŞARTI KAPALI (2026-12-11): sipariş vermeyen de yorum yazabildiği için bu etiket yanıltıcı.
+                        Geri açmak için alttaki satırı yorumdan çıkar (bkz. ReviewEligibility.evaluate).
+                    {!review.purchaseValid && <span><span className="badge badge-red">Satın alma geçersiz (iptal/iade)</span></span>} */}
                 </div>
             </td>
             <td>

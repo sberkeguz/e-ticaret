@@ -114,8 +114,8 @@ test("incelemedeki yorum: Yayımla ve Reddet (sebep seçilir); menü rozeti say�
 
     await row(page, "kullanici3").getByRole("button", { name: "Reddet" }).click();
     const dialog = page.getByRole("dialog", { name: "Yorumu reddet" });
-    await expect(dialog.getByRole("checkbox")).toHaveCount(4);
-    for (const label of ["bağlantı içeriyor", "kişisel iletişim bilgisi içeriyor", "uygunsuz ifade", "okunması zor biçim"]) {
+    await expect(dialog.getByRole("checkbox")).toHaveCount(5);
+    for (const label of ["bağlantı içeriyor", "kişisel iletişim bilgisi içeriyor", "uygunsuz ifade", "okunması zor biçim", "ürünle ilgisiz"]) {
         await expect(dialog.getByRole("checkbox", { name: label })).toBeVisible();
     }
     await dialog.getByRole("button", { name: "Reddet" }).click();

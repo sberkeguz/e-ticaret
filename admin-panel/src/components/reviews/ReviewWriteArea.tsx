@@ -21,6 +21,7 @@ interface ReviewWriteAreaProps {
  * (düzenle/sil ile) gösterilir. Yönetici gizlediyse düzenle düğmesi yoktur; silme her durumda açıktır.
  */
 export default function ReviewWriteArea({ productId, loggedIn, admin, me, onChanged }: ReviewWriteAreaProps) {
+    const [savedCount, setSavedCount] = useState(0);
     const [editing, setEditing] = useState(false);
     const [notice, setNotice] = useState("");
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -48,7 +49,10 @@ export default function ReviewWriteArea({ productId, loggedIn, admin, me, onChan
     const awaitingAfterDelete = Boolean(data.review) && data.review?.id === removedId;
 
     const saved = (updated: OwnReview) => {
-        me.set({ ...data, eligibility: "ALREADY_REVIEWED", review: updated });
+        // SINIRSIZ YORUM (2026-12-11): kayıttan sonra form boş olarak açık kalır, yeni yorum yazılabilir.
+        // Geri almak için: me.set({ ...data, eligibility: "ALREADY_REVIEWED", review: updated });
+        me.set({ ...data, eligibility: "CAN_REVIEW", review: null });
+        setSavedCount((count) => count + 1);
         setEditing(false);
         setNotice(updated.status === "PUBLISHED" ? TEXTS.published : "");
         invalidateMyReviews();
@@ -116,7 +120,7 @@ export default function ReviewWriteArea({ productId, loggedIn, admin, me, onChan
     if (eligibility === "NOT_PURCHASED") return <>{banner}<p className="review-notice">{TEXTS.notPurchased}</p></>;
     if (eligibility === "NOT_DELIVERED") return <>{banner}<p className="review-notice">{TEXTS.notDelivered}</p></>;
     if (eligibility === "CAN_REVIEW") {
-        return <>{banner}<ReviewForm key={notice} productId={productId} nameOptions={nameOptions} onSaved={saved} /></>;
+        return <>{banner}<ReviewForm key={`${notice}-${savedCount}`} productId={productId} nameOptions={nameOptions} onSaved={saved} /></>;
     }
     return banner || null;
 }

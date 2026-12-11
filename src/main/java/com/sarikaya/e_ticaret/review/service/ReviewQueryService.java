@@ -34,13 +34,15 @@ public class ReviewQueryService {
     private final ProductReviewStatsRepository statsRepository;
     private final ReviewProducts products;
     private final ReviewSummaries aiSummaries;
+    private final ProductTypes productTypes;
 
     public ReviewQueryService(NamedParameterJdbcTemplate jdbc, ProductReviewStatsRepository statsRepository,
-                              ReviewProducts products, ReviewSummaries aiSummaries) {
+                              ReviewProducts products, ReviewSummaries aiSummaries, ProductTypes productTypes) {
         this.jdbc = jdbc;
         this.statsRepository = statsRepository;
         this.products = products;
         this.aiSummaries = aiSummaries;
+        this.productTypes = productTypes;
     }
 
     @Transactional(readOnly = true)
@@ -160,15 +162,19 @@ public class ReviewQueryService {
     @Transactional(readOnly = true)
     public List<ReviewTopicCount> topics(long productId, boolean admin) {
         products.requireVisible(productId, admin);
+        // Ürünün türüne uymayan konu (ör. telefonda "Lezzet") süzgeçte gösterilmez; yorumun kendisi yerinde kalır.
+        java.util.Set<String> types = productTypes.ofProduct(productId);
         return jdbc.query("""
-                SELECT t.id, t.name, count(*) AS review_count
+                SELECT t.id, t.name, t.product_types, count(*) AS review_count
                   FROM product_review_topics pt
                   JOIN review_topics t ON t.id = pt.topic_id AND t.status = 'ACTIVE'
                   JOIN product_reviews r ON r.id = pt.review_id
                  WHERE r.product_id = :productId AND r.status = 'PUBLISHED' AND r.body IS NOT NULL
-                 GROUP BY t.id, t.name
+                 GROUP BY t.id, t.name, t.product_types
                  ORDER BY review_count DESC, t.name""", new MapSqlParameterSource("productId", productId),
-                (rs, i) -> new ReviewTopicCount(rs.getLong("id"), rs.getString("name"), rs.getInt("review_count")));
+                (rs, i) -> ProductTypes.fits(types, rs.getString("product_types"))
+                        ? new ReviewTopicCount(rs.getLong("id"), rs.getString("name"), rs.getInt("review_count")) : null)
+                .stream().filter(java.util.Objects::nonNull).toList();
     }
 
     public record ReviewTopicCount(long id, String name, int count) {

@@ -1,5 +1,6 @@
 package com.sarikaya.e_ticaret.review.ai;
 
+import com.sarikaya.e_ticaret.review.service.ProductTypes;
 import com.sarikaya.e_ticaret.review.service.ReviewStatsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,14 +37,17 @@ public class ReviewAnalysisHandler {
     private final NamedParameterJdbcTemplate jdbc;
     private final ReviewStatsService stats;
     private final ReviewSummaries summaries;
+    private final ProductTypes productTypes;
     /** Yeniden inceleme işaretini kaldıran model sürümü (review-ai-service VERSION). Boşsa her sonuç kaldırır. */
     private final String expectedModel;
 
     public ReviewAnalysisHandler(NamedParameterJdbcTemplate jdbc, ReviewStatsService stats, ReviewSummaries summaries,
+                                 ProductTypes productTypes,
                                  @Value("${review-ai.analysis.expected-model:}") String expectedModel) {
         this.jdbc = jdbc;
         this.stats = stats;
         this.summaries = summaries;
+        this.productTypes = productTypes;
         this.expectedModel = expectedModel.strip();
     }
 
@@ -95,7 +99,10 @@ public class ReviewAnalysisHandler {
                  WHERE id = :id""", p.addValue("input", e.inputHash()).addValue("model", e.modelVersion()).addValue("expected", expectedModel)
                 .addValue("state", state).addValue("score", e.mismatchScore())
                 .addValue("sentiment", e.sentimentPositive()).addValue("offensive", e.offensiveScore()));
-        boolean pulled = e.offensive() && pullOffensive(p);
+        // Bu metin ilk kez analiz ediliyor mu (yeni ya da düzenlenmiş yorum). Model değişince yapılan yeniden analiz
+        // eski yorumları "ilgisiz" diye çekmez (sahip kararı 2026-12-11: mevcut yorumlar kalır).
+        boolean firstAnalysis = !e.inputHash().equals(r.get("analysis_input"));
+        boolean pulled = e.offensive() && pull(p, "AI_OFFENSIVE", false);
         if (!e.inputHash().equals(r.get("topics_fixed_input"))) {
             // Model konuları ve eski metne ait admin düzeltmeleri yenilenir; onaylanmış yapay zekâ konularının
             // (keşif) bağları korunur.
@@ -115,6 +122,9 @@ public class ReviewAnalysisHandler {
                         ON CONFLICT DO NOTHING""", p.addValue("codes", e.topics()));
             }
         }
+        if (firstAnalysis && offProduct(productId, p)) {
+            pulled |= pull(p, "AI_OFF_PRODUCT", true);
+        }
         stats.recompute(productId);
         if (pulled) {
             // Admin gizlemesindeki gibi: çekilen metni içerebilecek yapay zekâ özeti aynı transaction'da kapatılır.
@@ -128,21 +138,42 @@ public class ReviewAnalysisHandler {
      * yok, son söz admindedir). Admin bu sürümü kendisi yayımladıysa (onay ya da gizlemeyi geri alma:
      * moderated_at >= updated_at) yeniden çekilmez; sahibi sonra düzenlerse updated_at ilerler ve yeni metin yine
      * denetlenir. updated_at değişir: admin ekranındaki sürüm kontrolü (409) eski görünümle karar verilmesini engeller.
-     * Çağıran ürün sayı satırını ve yorumu kilitlemiştir; sayılar en sonda yeniden hesaplanır.
+     * Çağıran ürün sayı satırını ve yorumu kilitlemiştir; sayılar en sonda yeniden hesaplanır. Aynı kural
+     * AI_OFF_PRODUCT (ürünle ilgisiz) için de kullanılır.
+     *
+     * @param reason       eklenecek sebep kodu (AI_OFFENSIVE ya da AI_OFF_PRODUCT)
+     * @param alsoInReview incelemedeki yoruma da sebep eklenir (kötü içerikle çekilen yorumda "ilgisiz" de görünsün)
      */
-    private boolean pullOffensive(MapSqlParameterSource p) {
+    private boolean pull(MapSqlParameterSource p, String reason, boolean alsoInReview) {
         int pulled = jdbc.update("""
                 UPDATE product_reviews
                    SET status = 'IN_REVIEW', updated_at = now(),
-                       filter_reasons = CASE WHEN coalesce(filter_reasons, '') = '' THEN 'AI_OFFENSIVE'
-                                             WHEN filter_reasons LIKE '%AI_OFFENSIVE%' THEN filter_reasons
-                                             ELSE filter_reasons || ',AI_OFFENSIVE' END
-                 WHERE id = :id AND status = 'PUBLISHED'
-                   AND NOT (moderated_at IS NOT NULL AND moderated_at >= updated_at)""", p);
+                       filter_reasons = CASE WHEN coalesce(filter_reasons, '') = '' THEN :reason
+                                             WHEN (',' || filter_reasons || ',') LIKE '%,' || :reason || ',%'
+                                                  THEN filter_reasons
+                                             ELSE filter_reasons || ',' || :reason END
+                 WHERE id = :id AND status IN (:from)
+                   AND NOT (moderated_at IS NOT NULL AND moderated_at >= updated_at)""",
+                new MapSqlParameterSource("id", p.getValue("id")).addValue("reason", reason)
+                        .addValue("from", alsoInReview ? List.of("PUBLISHED", "IN_REVIEW") : List.of("PUBLISHED")));
         if (pulled > 0) {
-            log.info("Yorum {} kötü içerik şüphesiyle incelemeye çekildi", p.getValue("id"));
+            log.info("Yorum {} incelemeye çekildi ({})", p.getValue("id"), reason);
         }
         return pulled > 0;
+    }
+
+    /**
+     * Ürünle ilgisiz yorum (sahip kararı 2026-12-11): yorumun konularının hiçbiri ürünün türüne uymuyor, ör. telefona
+     * yalnız "Lezzet" konulu yorum. Ret yok; aynı kuralla incelemeye çekilir, son söz admindedir. Ürünün ya da konunun
+     * türü bilinmiyorsa çekilmez (bkz. {@link ProductTypes}).
+     */
+    private boolean offProduct(long productId, MapSqlParameterSource p) {
+        List<String> topicTypes = jdbc.query("""
+                SELECT t.product_types FROM product_review_topics pt
+                  JOIN review_topics t ON t.id = pt.topic_id AND t.status = 'ACTIVE'
+                 WHERE pt.review_id = :id""", new MapSqlParameterSource("id", p.getValue("id")),
+                (rs, i) -> rs.getString(1));
+        return !topicTypes.isEmpty() && ProductTypes.offProduct(productTypes.ofProduct(productId), topicTypes);
     }
 
     private void proposed(ReviewAnalysisEvent.TopicsProposed e) {

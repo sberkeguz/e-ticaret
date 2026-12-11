@@ -12,7 +12,7 @@ export type ReviewStatus = "PUBLISHED" | "IN_REVIEW" | "REJECTED" | "HIDDEN" | "
 export type NameDisplay = "FULL" | "MASKED" | "INITIALS";
 
 /** Admin reddinin sebebi. */
-export type RejectReason = "LINK" | "CONTACT" | "INAPPROPRIATE" | "FORMAT";
+export type RejectReason = "LINK" | "CONTACT" | "INAPPROPRIATE" | "FORMAT" | "OFF_PRODUCT";
 
 export type ReviewEligibility = "CAN_REVIEW" | "ALREADY_REVIEWED" | "NOT_PURCHASED" | "NOT_DELIVERED" | "ADMIN";
 

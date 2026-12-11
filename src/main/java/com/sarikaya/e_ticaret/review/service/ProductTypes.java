@@ -1,0 +1,125 @@
+package com.sarikaya.e_ticaret.review.service;
+
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.text.Normalizer;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Ürün türü (sahip kararı 2026-12-11): yorum konularının ürüne uyup uymadığını anlamak için.
+ * <p>
+ * Tür hiçbir yerde saklanmaz; ürünün kategori adlarından (üst kategoriler dahil) her istekte hesaplanır. Aynı sözlük
+ * konuların {@code product_types} yazısına da uygulanır (ör. "telefon, elektronik" → elektronik). Sözlükte
+ * olmayan ad tür vermez: türü bilinmeyen ürün ve türü bilinmeyen konu "genel" sayılır, yani hiçbir şey gizlenmez ve
+ * hiçbir yorum işaretlenmez (yanlış gizlemektense göstermek).
+ * <p>
+ * Sonra: ürün adından tür bulan model (bkz. Claude outputs/urun-turu-plani-2026-12-11.md) ve admin seçimi.
+ */
+@Component
+public class ProductTypes {
+    /**
+     * Kelime → tür. Kelimeler Türkçe harfleri sadeleştirilmiş küçük harftir (bkz. {@link #normalize}). Eşleşme: tam
+     * kelime; 5+ harfte kelime başı ("meyveler"); 6+ harfte boşluksuz ad içinde ("beyaz eşya" → beyazesya).
+     * Fazladan tür güvenli yöndür (daha az gizleme/çekme); "Kahve Makinesi" hem gıda hem elektronik olur.
+     */
+    private static final Map<String, String> WORDS = words(List.of(
+            List.of("gida", "gida meyve sebze manav peynir yogurt sut kuruyemis meze sarkuteri et tavuk balik ekmek "
+                    + "icecek kahve cay seker sekerleme cikolata atistirmalik bakliyat bal recel zeytin kahvalti "
+                    + "baharat makarna konserve takviye vitamin"),
+            List.of("elektronik", "elektronik telefon cep bilgisayar laptop tablet kulaklik televizyon kamera cihaz "
+                    + "hoparlor sarj makine konsol"),
+            List.of("beyaz esya", "beyazesya buzdolabi camasirmakine bulasikmakine"),
+            List.of("giyim", "giyim elbise tisort gomlek pantolon etek mont ceket kazak sweatshirt esofman"),
+            List.of("ayakkabi", "ayakkabi bot sneaker terlik cizme sandalet"),
+            List.of("canta/aksesuar", "canta aksesuar cuzdan taki"),
+            List.of("kozmetik", "kozmetik parfum makyaj cilt"),
+            List.of("temizlik", "temizlik deterjan"),
+            List.of("ev", "ev mutfak dekorasyon tekstil banyo aydinlatma"),
+            List.of("mobilya", "mobilya"),
+            List.of("kitap", "kitap kitabi"),
+            List.of("kirtasiye", "kirtasiye defter kalem"),
+            List.of("oyuncak", "oyuncak oyun"),
+            List.of("bebek", "bebek"),
+            List.of("saglik", "ilac saglik medikal"),
+            List.of("alet", "alet hirdavat yedek")));
+
+    private static final String TYPES_SQL = """
+            WITH RECURSIVE cats(id) AS (
+                SELECT category_id FROM product_categories WHERE product_id = :productId
+                UNION
+                SELECT cp.parent_id FROM category_parents cp JOIN cats ON cats.id = cp.category_id)
+            SELECT c.name FROM categories c JOIN cats ON cats.id = c.id""";
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public ProductTypes(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** Ürünün türleri (kategorileri ve üst kategorilerinden). Boşsa tür bilinmiyor. */
+    public Set<String> ofProduct(long productId) {
+        Set<String> types = new LinkedHashSet<>();
+        jdbc.queryForList(TYPES_SQL, new MapSqlParameterSource("productId", productId), String.class)
+                .forEach(name -> types.addAll(of(name)));
+        return types;
+    }
+
+    /** Bir ad ya da virgüllü liste için türler. "ev tekstili" → ev; "çocuk kitabı" → kitap; bilinmeyen → boş. */
+    public static Set<String> of(String text) {
+        Set<String> types = new LinkedHashSet<>();
+        if (text == null) {
+            return types;
+        }
+        for (String part : text.split(",")) {
+            String normalized = normalize(part);
+            List<String> tokens = Arrays.stream(normalized.split("[^a-z]+")).filter(t -> !t.isEmpty()).toList();
+            String joined = String.join("", tokens);
+            WORDS.forEach((word, type) -> {
+                boolean hit = tokens.stream().anyMatch(t -> t.equals(word) || (word.length() >= 5 && t.startsWith(word)))
+                        || (word.length() >= 6 && joined.contains(word));
+                if (hit) {
+                    types.add(type);
+                }
+            });
+        }
+        return types;
+    }
+
+    /** Konu bu ürüne uyar mı: konu genelse ya da ürünün türü bilinmiyorsa evet. */
+    public static boolean fits(Set<String> productTypes, String topicTypes) {
+        Set<String> topic = of(topicTypes);
+        return productTypes.isEmpty() || topic.isEmpty() || topic.stream().anyMatch(productTypes::contains);
+    }
+
+    /**
+     * Yorum ürünle ilgisiz mi: ürünün türü biliniyor, yorumun en az bir konusu var ve konularının hiçbiri ürüne
+     * uymuyor (genel bir konu varsa ilgili sayılır).
+     */
+    public static boolean offProduct(Set<String> productTypes, List<String> reviewTopicTypes) {
+        return !productTypes.isEmpty() && !reviewTopicTypes.isEmpty()
+                && reviewTopicTypes.stream().noneMatch(t -> fits(productTypes, t));
+    }
+
+    static String normalize(String text) {
+        String lower = text.toLowerCase(Locale.forLanguageTag("tr")).replace('ı', 'i');
+        return Normalizer.normalize(lower, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+    }
+
+    /** Her türün boşlukla ayrılmış kelimeleri → kelime başına bir girdi. */
+    private static Map<String, String> words(List<List<String>> types) {
+        Map<String, String> out = new java.util.HashMap<>();
+        for (List<String> type : types) {
+            for (String word : type.get(1).split(" ")) {
+                out.put(word, type.get(0));
+            }
+        }
+        return Map.copyOf(out);
+    }
+}

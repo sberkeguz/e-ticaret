@@ -19,6 +19,7 @@ const FILTER_REASON_LABELS: Record<string, string> = {
     REPEATED_CHARS: "art arda tekrar eden karakter",
     ALL_CAPS: "tamamı büyük harf",
     AI_OFFENSIVE: "yapay zekâ: kötü içerik şüphesi",
+    AI_OFF_PRODUCT: "yapay zekâ: ürünle ilgisiz olabilir",
 };
 
 export const filterReasonLabel = (code: string): string => FILTER_REASON_LABELS[code] ?? "diğer";

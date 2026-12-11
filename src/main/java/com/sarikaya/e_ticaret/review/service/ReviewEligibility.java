@@ -57,12 +57,17 @@ public class ReviewEligibility {
         if (role == Role.ADMIN) {
             return Result.ADMIN;
         }
-        Map<String, Object> row = jdbc.queryForMap(EVALUATE_SQL, params(userId, productId)
-                .addValue("awaiting", AWAITING_DELIVERY));
-        if (Boolean.TRUE.equals(row.get("delivered"))) {
-            return Result.CAN_REVIEW;
-        }
-        return Boolean.TRUE.equals(row.get("awaiting")) ? Result.NOT_DELIVERED : Result.NOT_PURCHASED;
+        // SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11, ikinci kez): sipariş vermeden de yorum yazılır.
+        // "Satın aldı" rozeti (verifiedPurchase) değişmedi. GERİ AÇMAK İÇİN: aşağıdaki satırları yorumdan çıkar,
+        // "return Result.CAN_REVIEW;" satırını sil (ayrıca bkz. "SINIRSIZ YORUM" notları).
+        //
+        // Map<String, Object> row = jdbc.queryForMap(EVALUATE_SQL, params(userId, productId)
+        //         .addValue("awaiting", AWAITING_DELIVERY));
+        // if (Boolean.TRUE.equals(row.get("delivered"))) {
+        //     return Result.CAN_REVIEW;
+        // }
+        // return Boolean.TRUE.equals(row.get("awaiting")) ? Result.NOT_DELIVERED : Result.NOT_PURCHASED;
+        return Result.CAN_REVIEW;
     }
 
     /** "Satın aldı" rozeti ve admin ekranındaki "satın alma geçerli mi" bayrağı: yorum hakkıyla aynı koşul. */

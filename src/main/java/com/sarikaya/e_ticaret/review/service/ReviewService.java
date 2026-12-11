@@ -75,9 +75,11 @@ public class ReviewService {
         }
         products.requireVisible(productId, false);
         stats.lockStats(productId);
-        if (reviews.findActive(productId, user.getId()).isPresent()) {
-            throw alreadyExists();
-        }
+        // SINIRSIZ YORUM (sahip kararı 2026-12-11): aynı ürüne birden fazla yorum yazılabilir. Geri almak için
+        // bu üç satırı aç, V43'teki index'i yeniden kur (önce fazladan yorumlar için sahibe sor).
+        // if (reviews.findActive(productId, user.getId()).isPresent()) {
+        //     throw alreadyExists();
+        // }
         switch (eligibility.evaluate(user.getId(), user.getRole(), productId)) {
             case CAN_REVIEW -> { }
             case NOT_DELIVERED -> throw ReviewException.forbidden("REVIEW_NOT_DELIVERED",
@@ -169,11 +171,13 @@ public class ReviewService {
         if (admin) {
             return new ReviewMeResponse(ReviewEligibility.Result.ADMIN.name(), null, nameOptions);
         }
-        ProductReview existing = reviews.findActive(productId, user.getId()).orElse(null);
-        if (existing != null) {
-            return new ReviewMeResponse("ALREADY_REVIEWED",
-                    own(existing, votes.existsByIdReviewIdAndIdUserId(existing.getId(), user.getId())), nameOptions);
-        }
+        // SINIRSIZ YORUM (sahip kararı 2026-12-11): form her zaman açık; kullanıcının yorumları listede görünür.
+        // Geri almak için aşağıdaki satırları yorumdan çıkar.
+        // ProductReview existing = reviews.findActive(productId, user.getId()).orElse(null);
+        // if (existing != null) {
+        //     return new ReviewMeResponse("ALREADY_REVIEWED",
+        //             own(existing, votes.existsByIdReviewIdAndIdUserId(existing.getId(), user.getId())), nameOptions);
+        // }
         return new ReviewMeResponse(eligibility.evaluate(user.getId(), user.getRole(), productId).name(), null,
                 nameOptions);
     }
@@ -220,9 +224,8 @@ public class ReviewService {
         // Yapay zekânın çektiği yorum aynı puan ve metinle yeniden kaydedilirse incelemede kalır: aynı imza yeniden
         // analiz edilmez, yoksa yorum yalnızca "kaydet"e basılarak yayına dönerdi. Metin ya da puan değişirse yeni
         // sürüm yayına girer ve yeniden analiz edilir (imza değişti).
-        if (aiHeld(review) && Objects.equals(review.getRating(), input.rating())
-                && Objects.equals(review.getBody(), input.text())) {
-            reasons.add(FilterReason.AI_OFFENSIVE);
+        if (Objects.equals(review.getRating(), input.rating()) && Objects.equals(review.getBody(), input.text())) {
+            reasons.addAll(aiHeld(review));
         }
         if (input.text() != null) {
             reasons.addAll(filter.check(input.text()));
@@ -255,10 +258,19 @@ public class ReviewService {
         }
     }
 
-    private static boolean aiHeld(ProductReview review) {
+    /** Yapay zekânın incelemeye çektiği yorumun yapay zekâ sebepleri (kötü içerik, ürünle ilgisiz). */
+    private static Set<FilterReason> aiHeld(ProductReview review) {
+        Set<FilterReason> held = EnumSet.noneOf(FilterReason.class);
         String reasons = review.getFilterReasons();
-        return review.getStatus() == ReviewStatus.IN_REVIEW && reasons != null
-                && Arrays.asList(reasons.split(",")).contains(FilterReason.AI_OFFENSIVE.name());
+        if (review.getStatus() == ReviewStatus.IN_REVIEW && reasons != null) {
+            List<String> codes = Arrays.asList(reasons.split(","));
+            for (FilterReason ai : List.of(FilterReason.AI_OFFENSIVE, FilterReason.AI_OFF_PRODUCT)) {
+                if (codes.contains(ai.name())) {
+                    held.add(ai);
+                }
+            }
+        }
+        return held;
     }
 
     private OwnReview own(ProductReview review, boolean votedByMe) {

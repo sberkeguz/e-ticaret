@@ -15,7 +15,9 @@ public enum FilterReason {
     REPEATED_CHARS(RejectReason.FORMAT),
     ALL_CAPS(RejectReason.FORMAT),
     /** Kelime listesi değil, kötü içerik modeli (review-ai-service) yakaladı; yayındaki yorum incelemeye çekildi. */
-    AI_OFFENSIVE(RejectReason.INAPPROPRIATE);
+    AI_OFFENSIVE(RejectReason.INAPPROPRIATE),
+    /** Yorumun konularının hiçbiri ürünün türüne uymuyor (bkz. ProductTypes); yorum incelemeye çekildi, ret yok. */
+    AI_OFF_PRODUCT(RejectReason.OFF_PRODUCT);
 
     private final RejectReason rejectReason;
 
