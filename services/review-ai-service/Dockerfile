@@ -30,9 +30,10 @@ COPY contract ./contract
 USER app
 EXPOSE 8083
 
-# ready: RabbitMQ bağlantısı açık ve model yüklü. slim imajda curl/wget yok; python ile sorulur.
+# ready: bekçi sürecin RabbitMQ bağlantısı açık (yapay zekâ kapalıyken de sağlıklıdır). slim imajda curl/wget yok; python ile sorulur.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
     CMD ["python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8083/health/ready', timeout=4)"]
 
 # exec biçimi: SIGTERM doğrudan Python sürecine gider (servis elindeki mesajı bitirip kapanır).
-CMD ["python", "-m", "app.main"]
+# app.power bekçidir: uykuda başlar, yapay zekâyı (app.main) yönetici panelindeki butona göre açıp kapatır.
+CMD ["python", "-m", "app.power"]

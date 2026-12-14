@@ -1,6 +1,7 @@
 package com.sarikaya.e_ticaret.review.controller;
 
 import com.sarikaya.e_ticaret.review.service.ReviewAiAdmin;
+import com.sarikaya.e_ticaret.review.service.ReviewAiPowerAdmin;
 import com.sarikaya.e_ticaret.user.entity.User;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,9 +22,14 @@ import java.util.Map;
 @RestController
 public class AdminReviewAiController {
     private final ReviewAiAdmin admin;
+    private final ReviewAiPowerAdmin power;
 
-    public AdminReviewAiController(ReviewAiAdmin admin) {
+    public AdminReviewAiController(ReviewAiAdmin admin, ReviewAiPowerAdmin power) {
         this.admin = admin;
+        this.power = power;
+    }
+
+    public record PowerRequest(Boolean on) {
     }
 
     public record DecisionRequest(String decision, String inputHash) {
@@ -36,6 +42,17 @@ public class AdminReviewAiController {
     }
 
     public record MergeRequest(Long targetId) {
+    }
+
+    /** Yapay zekânın aç/kapat durumu ve analiz bekleyen yorum sayısı. */
+    @GetMapping("/api/admin/review-ai/power")
+    public ReviewAiPowerAdmin.PowerStatus power() {
+        return power.status();
+    }
+
+    @PostMapping("/api/admin/review-ai/power")
+    public ReviewAiPowerAdmin.PowerStatus setPower(@AuthenticationPrincipal User user, @RequestBody PowerRequest request) {
+        return power.set(user.getId(), request.on());
     }
 
     @GetMapping("/api/admin/review-ai/mismatches")

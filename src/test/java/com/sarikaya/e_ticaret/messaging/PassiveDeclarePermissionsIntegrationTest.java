@@ -55,7 +55,7 @@ class PassiveDeclarePermissionsIntegrationTest {
         exec("rabbitmqctl", "add_user", "passive_probe", "passive_probe_password");
         exec("rabbitmqctl", "set_permissions", "-p", "/", "passive_probe",
                 "^$", "^(amq\\.default|payments|cargo|reviews)$",
-                "^backend\\.(payment|shipment|review-ai)-events(\\.dlq|\\.retry\\.[1-3])?$");
+                "^backend\\.((payment|shipment|review-ai)-events(\\.dlq|\\.retry\\.[1-3])?|review-ai-status)$");
         backend = RabbitTestBroker.connect(RABBIT, "passive_probe", "passive_probe_password");
         exec("rabbitmqctl", "add_user", "review_ai_probe", "review_ai_probe_password");
         exec("rabbitmqctl", "set_permissions", "-p", "/", "review_ai_probe",

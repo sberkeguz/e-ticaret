@@ -17,6 +17,7 @@ import com.sarikaya.e_ticaret.review.repository.ReviewVoteRepository;
 import com.sarikaya.e_ticaret.user.entity.Role;
 import com.sarikaya.e_ticaret.user.entity.User;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +45,8 @@ import java.util.stream.Collectors;
  */
 @Service
 public class ReviewService {
+    /** Ürün sayfasında gösterilecek en çok kendi yorum kartı (sınırsız yorumda yanıt büyümesin). */
+    static final int MAX_OWN_REVIEWS = 50;
     static final String HIDDEN_MESSAGE = "Bu değerlendirme yönetici tarafından yayından kaldırıldı.";
 
     private final ProductReviewRepository reviews;
@@ -169,9 +172,10 @@ public class ReviewService {
         nameOptions.put(NameDisplay.MASKED.name(), options.masked());
         nameOptions.put(NameDisplay.INITIALS.name(), options.initials());
         if (admin) {
-            return new ReviewMeResponse(ReviewEligibility.Result.ADMIN.name(), null, nameOptions);
+            return new ReviewMeResponse(ReviewEligibility.Result.ADMIN.name(), null, List.of(), nameOptions);
         }
-        // SINIRSIZ YORUM (sahip kararı 2026-12-11): form her zaman açık; kullanıcının yorumları listede görünür.
+        // SINIRSIZ YORUM (sahip kararı 2026-12-11): form her zaman açık; kullanıcının yorumları
+        // "reviews" listesinde döner (durumunu görür, düzenler, siler).
         // Geri almak için aşağıdaki satırları yorumdan çıkar.
         // ProductReview existing = reviews.findActive(productId, user.getId()).orElse(null);
         // if (existing != null) {
@@ -179,6 +183,8 @@ public class ReviewService {
         //             own(existing, votes.existsByIdReviewIdAndIdUserId(existing.getId(), user.getId())), nameOptions);
         // }
         return new ReviewMeResponse(eligibility.evaluate(user.getId(), user.getRole(), productId).name(), null,
+                reviews.findActiveByUserAndProduct(user.getId(), productId, Limit.of(MAX_OWN_REVIEWS)).stream()
+                        .map(r -> own(r, false)).toList(), // kendi yorumuna oy verilemez
                 nameOptions);
     }
 

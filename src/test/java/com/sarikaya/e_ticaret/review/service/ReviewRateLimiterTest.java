@@ -21,7 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Kayan pencere: 60 sn içinde en çok 5 yorum yazma/düzenleme ve 30 oy; kullanıcı başına ayrı. */
+/**
+ * Kayan pencere: 60 sn içinde en çok 30 oy; kullanıcı başına ayrı. SINIRSIZ YORUM (2026-12-11): yazma sınırı
+ * kaldırıldığı için pencere davranışı oy üzerinden denetlenir.
+ */
 class ReviewRateLimiterTest {
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-01T10:00:00Z"));
     private final ReviewRateLimiter limiter = new ReviewRateLimiter(clock);
@@ -32,21 +35,21 @@ class ReviewRateLimiterTest {
             limiter.check(user, Action.VOTE);
         }
         clock.advance(Duration.ofSeconds(30));
-        for (int i = 0; i < 5; i++) {
-            limiter.check(200L, Action.WRITE);
+        for (int i = 0; i < 30; i++) {
+            limiter.check(200L, Action.VOTE);
         }
         clock.advance(Duration.ofSeconds(31));
-        assertThrows(TooManyRequestsException.class, () -> limiter.check(200L, Action.WRITE));
+        assertThrows(TooManyRequestsException.class, () -> limiter.check(200L, Action.VOTE));
         assertEquals(1, limiter.trackedKeys());
     }
 
     @Test
-    void fiveWritesPassAndTheSixthIsRejectedWith429() {
-        for (int i = 0; i < 5; i++) {
-            limiter.check(1L, Action.WRITE);
+    void overTheLimitIsRejectedWith429() {
+        for (int i = 0; i < 30; i++) {
+            limiter.check(1L, Action.VOTE);
         }
 
-        TooManyRequestsException e = assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.WRITE));
+        TooManyRequestsException e = assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.VOTE));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, e.getStatus());
         assertEquals("RATE_LIMITED", e.getCode());
         assertEquals("Çok fazla işlem yaptınız, lütfen biraz bekleyin.", e.getMessage());
@@ -54,39 +57,44 @@ class ReviewRateLimiterTest {
 
     @Test
     void windowOpensAgainSixtySecondsAfterTheOldestRequest() {
-        for (int i = 0; i < 5; i++) {
-            limiter.check(1L, Action.WRITE);
+        for (int i = 0; i < 30; i++) {
+            limiter.check(1L, Action.VOTE);
         }
         clock.advance(Duration.ofSeconds(60).minusMillis(1));
-        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.WRITE));
+        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.VOTE));
 
         clock.advance(Duration.ofMillis(1));
-        assertDoesNotThrow(() -> limiter.check(1L, Action.WRITE));
+        assertDoesNotThrow(() -> limiter.check(1L, Action.VOTE));
     }
 
     @Test
     void windowSlidesOneRequestAtATime() {
-        for (int i = 0; i < 5; i++) {
-            limiter.check(1L, Action.WRITE);
-            clock.advance(Duration.ofSeconds(10));
+        for (int i = 0; i < 25; i++) {
+            limiter.check(1L, Action.VOTE);
         }
-        // Şimdi t=50 sn. t=65'te yalnızca t=0'daki istek pencereden çıkmıştır.
+        for (int i = 0; i < 5; i++) {
+            clock.advance(Duration.ofSeconds(10));
+            limiter.check(1L, Action.VOTE);
+        }
+        // Şimdi t=50 sn. t=65'te yalnızca t=0'daki 25 istek pencereden çıkmıştır.
         clock.advance(Duration.ofSeconds(15));
-        limiter.check(1L, Action.WRITE);
-        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.WRITE));
+        for (int i = 0; i < 25; i++) {
+            limiter.check(1L, Action.VOTE);
+        }
+        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.VOTE));
     }
 
     @Test
     void rejectedRequestsDoNotExtendTheWait() {
-        for (int i = 0; i < 5; i++) {
-            limiter.check(1L, Action.WRITE);
+        for (int i = 0; i < 30; i++) {
+            limiter.check(1L, Action.VOTE);
         }
         for (int i = 0; i < 10; i++) {
             clock.advance(Duration.ofSeconds(5));
-            assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.WRITE));
+            assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.VOTE));
         }
         clock.advance(Duration.ofSeconds(10));
-        assertDoesNotThrow(() -> limiter.check(1L, Action.WRITE));
+        assertDoesNotThrow(() -> limiter.check(1L, Action.VOTE));
     }
 
     @Test
@@ -98,19 +106,27 @@ class ReviewRateLimiterTest {
     }
 
     @Test
-    void usersAndActionsHaveSeparateLimits() {
-        for (int i = 0; i < 5; i++) {
+    void writingIsNotLimited() {
+        for (int i = 0; i < 500; i++) {
             limiter.check(1L, Action.WRITE);
         }
-        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.WRITE));
+        assertDoesNotThrow(() -> limiter.check(1L, Action.WRITE));
+    }
 
-        assertDoesNotThrow(() -> limiter.check(2L, Action.WRITE));
-        assertDoesNotThrow(() -> limiter.check(1L, Action.VOTE));
+    @Test
+    void usersAndActionsHaveSeparateLimits() {
+        for (int i = 0; i < 30; i++) {
+            limiter.check(1L, Action.VOTE);
+        }
+        assertThrows(TooManyRequestsException.class, () -> limiter.check(1L, Action.VOTE));
+
+        assertDoesNotThrow(() -> limiter.check(2L, Action.VOTE));
+        assertDoesNotThrow(() -> limiter.check(1L, Action.WRITE));
     }
 
     @Test
     void parallelRequestsCannotSlipPastTheLimit() throws Exception {
-        int threads = 20;
+        int threads = 60;
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger passed = new AtomicInteger();
         try (var executor = Executors.newFixedThreadPool(threads)) {
@@ -119,7 +135,7 @@ class ReviewRateLimiterTest {
                 futures.add(executor.submit(() -> {
                     start.await();
                     try {
-                        limiter.check(1L, Action.WRITE);
+                        limiter.check(1L, Action.VOTE);
                         passed.incrementAndGet();
                     } catch (TooManyRequestsException ignored) {
                         // beklenen
@@ -132,7 +148,7 @@ class ReviewRateLimiterTest {
                 future.get();
             }
         }
-        assertEquals(5, passed.get());
+        assertEquals(30, passed.get());
     }
 
     private static final class MutableClock extends Clock {

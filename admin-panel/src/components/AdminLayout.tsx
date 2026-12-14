@@ -4,6 +4,7 @@ import { logoutSession } from "../session";
 import type { ReactNode } from "react";
 import { PendingReviewsBadge } from "./reviews";
 import PendingReturnsBadge from "./PendingReturnsBadge";
+import ReviewAiBar from "./ReviewAiBar";
 
 const navigation = [
     { to: "/admin", label: "Genel Bakış", icon: "⌂", end: true },
@@ -77,7 +78,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                         </button>
                     </div>
                 </header>
-                <main className="admin-content">{children}</main>
+                <main className="admin-content"><ReviewAiBar />{children}</main>
             </div>
         </div>
     );

@@ -293,6 +293,8 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
         }
         if ((match = path.match(/^\/api\/payments\/orders\/(\d+)\/status$/))) {
             const answer = state.statusAnswers.shift() ?? { result: "processing" as PaymentResult };
+            // Gerçek sunucu sonucu bekletir (long poll); anında cevapta "işleniyor" ekranı görünmeden geçiyordu.
+            await new Promise((resolve) => setTimeout(resolve, 500));
             return json(route, { result: answer.result, message: answer.message ?? null });
         }
         if (path === "/api/guest/checkout" && method === "POST") {
@@ -403,6 +405,10 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
             return route.fulfill({ status: 204 });
         }
 
+        // Varsayılan: bu kurulumda yapay zekâ aç/kapat düğmesi yok (şerit görünmez). Düğme testi kendi yanıtını verir.
+        if (path === "/api/admin/review-ai/power" && method === "GET") {
+            return json(route, { state: "DISABLED", wanted: false, pendingReviews: 0 });
+        }
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
         if (await handleReturnRoute(route, state.returns, { method, path, url, body }, (id, guest) => {
             const found = state.orders.find((item) => item.id === id);

@@ -9,6 +9,7 @@ import com.sarikaya.e_ticaret.review.entity.ReviewStatus;
 import com.sarikaya.e_ticaret.review.entity.ReviewVote;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,6 +52,16 @@ class ReviewSchemaTest {
     }
 
     @Test
+    void sameUserCanHaveSeveralActiveReviewsOnOneProduct() {
+        for (String status : List.of("PUBLISHED", "PUBLISHED", "IN_REVIEW", "REJECTED", "HIDDEN")) {
+            data.review(product, user, 4, null, status);
+        }
+        assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM product_reviews WHERE product_id = ? AND user_id = ?",
+                Integer.class, product, user));
+    }
+
+    @Test
+    @Disabled("SINIRSIZ YORUM (sahip kararı 2026-12-11); tek yorum kuralı geri açılırsa bu test de açılır")
     void secondActiveReviewOfSameUserForSameProductIsRejected() {
         data.review(product, user, 5, null, "PUBLISHED");
 
@@ -63,6 +74,7 @@ class ReviewSchemaTest {
     }
 
     @Test
+    @Disabled("SINIRSIZ YORUM (sahip kararı 2026-12-11); tek yorum kuralı geri açılırsa bu test de açılır")
     void hiddenReviewAlsoBlocksASecondOne() {
         data.review(product, user, 5, null, "HIDDEN");
 

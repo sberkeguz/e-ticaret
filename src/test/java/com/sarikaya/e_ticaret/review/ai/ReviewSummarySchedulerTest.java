@@ -19,13 +19,16 @@ class ReviewSummarySchedulerTest {
     private final ReviewSummaryRequester requester = mock(ReviewSummaryRequester.class);
     // Mockito verify(timeout) synchronized metodun kilidini tutup turu durdururdu; bu yüzden sayaç.
     private final AtomicInteger rounds = new AtomicInteger();
+    private final ReviewAiPower power = org.mockito.Mockito.mock(ReviewAiPower.class);
     private final ApplicationContextRunner context = new ApplicationContextRunner()
             .withUserConfiguration(Scheduling.class, ReviewSummaryScheduler.class)
             .withBean(ReviewSummaryRequester.class, () -> requester)
+            .withBean(ReviewAiPower.class, () -> power)
             .withPropertyValues("review-ai.request-interval-ms=20", "review-ai.request-initial-delay-ms=1");
 
     @BeforeEach
     void countRounds() {
+        when(power.requestsAllowed()).thenReturn(true);
         when(requester.requestDue()).thenAnswer(call -> rounds.incrementAndGet());
     }
 
@@ -50,6 +53,21 @@ class ReviewSummarySchedulerTest {
                     Thread.sleep(150);
                     assertEquals(0, rounds.get());
                 });
+    }
+
+    /** Yönetici yapay zekâyı kapattıysa istek gitmez; açınca turlar kendiliğinden başlar. */
+    @Test
+    void noRoundWhilePowerIsOff() {
+        when(power.requestsAllowed()).thenReturn(false);
+        context.withPropertyValues("review-ai.enabled=true").run(c -> {
+            Thread.sleep(200);
+            assertEquals(0, rounds.get());
+            when(power.requestsAllowed()).thenReturn(true);
+            for (int i = 0; i < 100 && rounds.get() < 1; i++) {
+                Thread.sleep(20);
+            }
+            assertTrue(rounds.get() >= 1);
+        });
     }
 
     @Test

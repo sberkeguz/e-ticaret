@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * açılınca bekleyen ürünler ilk turlarda gönderilir. Saklanan özetin gösterilmesi ve gelen olaylar bundan etkilenmez.
  * <p>
  * Tur kendi iş parçacığında koşar: uygulamanın zamanlayıcısı tek iş parçacıklıdır ve ödeme işleri (outbox, broker
- * denetimi) onu paylaşır; yavaş ya da takılı bir tur onları bekletmez. Tur sürerken gelen zamanlama atlanır.
+ * denetimi) onu paylaşır; yavaş ya da takılı bir tur onları bekletmez. Tur sürerken gelen zamanlama atlanır;
+ * yönetici yapay zekâyı kapattıysa ({@link ReviewAiPower}) tur hiç başlamaz.
  */
 @Component
 @ConditionalOnProperty(name = "review-ai.enabled", havingValue = "true")
@@ -30,15 +31,17 @@ public class ReviewSummaryScheduler {
             Thread.ofPlatform().name("review-summary").daemon(true).factory());
     private final AtomicBoolean running = new AtomicBoolean();
     private final ReviewSummaryRequester requester;
+    private final ReviewAiPower power;
 
-    public ReviewSummaryScheduler(ReviewSummaryRequester requester) {
+    public ReviewSummaryScheduler(ReviewSummaryRequester requester, ReviewAiPower power) {
         this.requester = requester;
+        this.power = power;
     }
 
     @Scheduled(fixedDelayString = "${review-ai.request-interval-ms:60000}",
             initialDelayString = "${review-ai.request-initial-delay-ms:60000}")
     public void round() {
-        if (!running.compareAndSet(false, true)) {
+        if (!power.requestsAllowed() || !running.compareAndSet(false, true)) {
             return;
         }
         try {

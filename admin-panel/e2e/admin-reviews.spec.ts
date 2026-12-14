@@ -49,7 +49,8 @@ test("liste: gerçek kullanıcı, ürün, puan, düz metin, durum, filtre sebebi
     await expect(second).toContainText("kişisel iletişim bilgisi içeriyor");
     await expect(row(page, "kullanici3")).toContainText("uygunsuz ifade");
     await expect(row(page, "kullanici4")).toContainText("Admin gizledi");
-    await expect(row(page, "kullanici4")).toContainText("Satın alma geçersiz");
+    // SATIN ALMA ŞARTI KAPALI (2026-12-11): işaret gösterilmez. Şart geri açılırsa: .toContainText(...)
+    await expect(row(page, "kullanici4")).not.toContainText("Satın alma geçersiz");
     await expect(row(page, "kullanici4")).toContainText("spam");
     await expect(row(page, "kullanici1")).not.toContainText("Satın alma geçersiz");
 

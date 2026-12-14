@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>PROFANITY / PROFANITY_SEVERE (kesin küfür işaretli kelime eşleşirse yalnız bu): yasaklı kelime listesi. WORD tam kelime, PREFIX kelime başı ({@link TextNormalizer#forWords}
  *       biçiminde: büyük/küçük harf, Türkçe harf, leet, benzer Kiril/Yunan harf, "s.a.l.a.k", "salaaak",
- *       görünmez karakter); EXACT tam kelime, Türkçe harfler korunarak ({@link TextNormalizer#forExactWords}).</li>
+ *       görünmez karakter); EXACT tam kelime, Türkçe harfler korunarak ({@link TextNormalizer#forExactWords}).
+ *       Listeden bağımsız olarak bitişik/bozuk yazım da PROFANITY sayılır ({@link GluedProfanity}).</li>
  *   <li>LINK: http(s)://, www., bilinen uzantılı alan adı (ornek.com, .com.tr, t.me/...), "nokta com",
  *       "dot com", "[.]". İstisna: "hızlıydı.Net" gibi cümle sonu: nokta küçük harfli bir kelimeden sonra
  *       geliyor ve uzantı Türkçede de kelime olan (net, biz, site...) ve yalnız baş harfi büyük yazılmış
@@ -107,7 +108,8 @@ public class ReviewContentFilter {
     /** En ağır eşleşme; kesin küfür bulununca aramayı bırakır. */
     private static FilterTerms.Hit profanity(String text, FilterTerms terms) {
         FilterTerms.Hit hit = FilterTerms.Hit.NONE;
-        for (String word : TextNormalizer.words(TextNormalizer.forWords(text))) {
+        String[] words = TextNormalizer.words(TextNormalizer.forWords(text));
+        for (String word : words) {
             if (!word.isEmpty()) {
                 hit = hit.max(terms.hitToken(word));
                 if (hit == FilterTerms.Hit.SEVERE) {
@@ -124,6 +126,9 @@ public class ReviewContentFilter {
                     }
                 }
             }
+        }
+        if (hit == FilterTerms.Hit.NONE && GluedProfanity.found(words)) {
+            return FilterTerms.Hit.MILD;
         }
         return hit;
     }

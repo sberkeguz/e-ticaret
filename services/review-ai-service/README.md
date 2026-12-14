@@ -85,17 +85,19 @@ kendi kuyruğu için, `exchange_declare(passive=True)` `reviews` için).
 | `reviews.unrouted` | fanout exchange + aynı adlı kuyruk (1 saat, 100 mesaj, 4 MiB, `drop-head`) | `""` |
 | `reviews` | topic, `alternate-exchange=reviews.unrouted` | |
 | `reviews.dlx` | direct | |
+| `review-ai.power-requests` | 15 sn, 1 mesaj, `drop-head`; DLQ yok (bkz. Aç/kapat) | `reviews` ← `commands.review-ai.power` |
+| `backend.review-ai-status` | 30 sn, 5 mesaj, `drop-head`; DLQ yok | `reviews` ← `review.status.#` |
 | `review-ai.summary-requests` | `x-dead-letter-exchange=reviews.dlx`, `x-dead-letter-routing-key=review-ai.summary-requests.dlq`; 6 saat, 500 mesaj, 16 MiB, `reject-publish` | `reviews` ← `commands.review-summary.generate` |
 | `review-ai.summary-requests.dlq` | 1 saat, 100 mesaj, 4 MiB, `drop-head` | `reviews.dlx` ← `review-ai.summary-requests.dlq` |
 | `backend.review-ai-events` (+ `.dlq`, `.retry.1/2/3`) | backend olay kuyruğu kalıbı, sınırlı (ana 6 saat/1000/4 MiB; DLQ 1 saat/200/2 MiB; bekleme 500/1 MiB; `drop-head`) | `reviews` ← `review.summary.#` |
 
 ### İzinler
 
-- `review_ai`: configure `^$`; write `^reviews$`; read `^review-ai\.summary-requests$`; konu izni (`reviews`)
-  write `^review\.summary\.(generated|failed)$`, read `^$`. Varsayılan exchange'e (`""`) yazamaz; ödeme, kargo ve
+- `review_ai`: configure `^$`; write `^reviews$`; read `^review-ai\.(summary|analysis|power)-requests$`; konu izni (`reviews`)
+  write `^review\.(summary\.(generated|failed)|analysis\.(completed|failed)|topics\.proposed|status\.reported)$`, read `^$`. Varsayılan exchange'e (`""`) yazamaz; ödeme, kargo ve
   backend kuyruklarına erişemez; kendi DLQ'sunu okuyamaz.
-- `backend`: write `reviews` (konu izni yalnız `^commands\.review-summary\.generate$`); read
-  `backend\.review-ai-events(\.dlq|\.retry\.[1-3])?`.
+- `backend`: write `reviews` (konu izni yalnız `^commands\.(review-summary\.generate|review-analysis\.analyze|review-topics\.discover|review-ai\.power)$`); read
+  `backend\.review-ai-events(\.dlq|\.retry\.[1-3])?` ve `backend\.review-ai-status`.
 
 ### Genel kurallar
 
@@ -289,3 +291,22 @@ Duygu, çelişki, konu ve küfür analizi yine kendi modellerimizde kalır.
   yasak karakter atılır; bağlantı/e-posta/telefon/HTML varsa `ReviewSummaryFailed`).
 - Claude'un yazdığı özetler kendi modelimizin eğitim verisine **katılmaz** (Anthropic kullanım koşulları).
 - Testler: `python -m unittest tests.test_summary` (gerçek API çağrısı yok).
+
+## Aç/kapat (yönetici panelindeki düğme)
+
+Konteynerin ana süreci `app/power.py`'dir (bekçi). Uykuda başlar: model yüklemez, kuyruktan iş almaz. Asıl servis
+(`app/main.py`) ayrı bir alt süreçtir; "Aç" ile başlar, "Kapat" ile elindeki mesajı bitirip çıkar ve belleği bırakır.
+
+| Yön | Anahtar | Kuyruk | Gövde (`data`) |
+|---|---|---|---|
+| backend → servis | `commands.review-ai.power` | `review-ai.power-requests` (15 sn, 1 mesaj) | `{"on": true}` |
+| servis → backend | `review.status.reported` | `backend.review-ai-status` (30 sn, 5 mesaj) | `{"state": "ON", "detail": null}` |
+
+- Zarf diğer mesajlarla aynıdır (`messageId`, `type`, `version`, `occurredAt`, `data`). Türler:
+  `ReviewAiPowerRequested`, `ReviewAiStatusReported`.
+- İkisi de 5 sn'de bir yinelenir; bu yüzden kaybolan mesajın yeniden denemesi ve DLQ'su yoktur.
+- `state`: `OFF`, `STARTING`, `ON`, `STOPPING`, `ERROR` (alt süreç kendiliğinden çıktı, 60 sn sonra yeniden denenir).
+- Backend istenen durumu bellekte tutar ve her açılışta kapalı başlar. Durum `ON` değilken analiz ve özet isteği
+  göndermez; bekleyen yorumlar açılınca birer kez gönderilir.
+- `/health/ready` bekçinin RabbitMQ bağlantısını gösterir; yapay zekânın açık olduğu anlamına gelmez.
+- Testler: `python -m unittest tests.test_power`, backend'de `ReviewAiPower*Test`.

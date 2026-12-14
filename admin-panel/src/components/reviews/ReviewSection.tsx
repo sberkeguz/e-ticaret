@@ -59,7 +59,7 @@ function ProductReviews({ productId }: { productId: number }) {
         if (me.state.status === "error") me.retry();
     };
 
-    const ownReview = loggedIn && me.state.status === "ready" ? me.state.data.review : null;
+    const hasOwn = loggedIn && me.state.status === "ready" ? me.state.data.reviews.length > 0 : false;
     const failed = summary.status === "error" || listFailed;
 
     return (
@@ -99,7 +99,7 @@ function ProductReviews({ productId }: { productId: number }) {
                         sort={sort}
                         star={star}
                         topic={topic}
-                        hideMine={Boolean(ownReview)}
+                        hideMine={hasOwn}
                         ratingCount={summary.status === "ready" ? summary.data.ratingCount : null}
                         onLoadError={() => setListFailed(true)}
                     />

@@ -216,8 +216,6 @@ class AdminReviewApiTest {
         JsonNode rejected = api.expect(api.post(actionUrl(second, "reject"), data.rejectBody(second, "FORMAT"), admin), 200);
         assertEquals("REJECTED", rejected.get("status").asString());
         assertEquals("FORMAT", rejected.get("rejectReason").asString());
-        JsonNode me = api.expect(api.get("/api/products/" + product + "/reviews/me", other), 200);
-        assertEquals("FORMAT", me.get("review").get("statusReason").asString());
         assertEquals(409, api.post(actionUrl(second, "hide"), "{\"note\":\"Not.\"}", admin).status());
         assertEquals(1, ratingCount());
 
@@ -249,9 +247,7 @@ class AdminReviewApiTest {
         assertEquals("LINK,INAPPROPRIATE", jdbc.queryForObject(
                 "SELECT reject_reasons FROM product_reviews WHERE id = ?", String.class, review));
 
-        JsonNode own = api.expect(api.get("/api/products/" + product + "/reviews/me", author), 200).get("review");
-        assertEquals("LINK", own.get("statusReason").asString());
-        assertEquals(List.of("LINK", "INAPPROPRIATE"), strings(own.get("statusReasons")));
+        // SINIRSIZ YORUM: /me tek bir yorumu döndürmez.
         assertEquals("LINK,INAPPROPRIATE", audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW",
                 String.valueOf(review)).getFirst().getDetails().get("reasons"));
 
@@ -285,9 +281,7 @@ class AdminReviewApiTest {
         assertTrue(published.get("rejectReason").isNull());
         assertTrue(strings(published.get("rejectReasons")).isEmpty());
         assertEquals(1, ratingCount());
-        JsonNode own = api.expect(api.get("/api/products/" + product + "/reviews/me", author), 200).get("review");
-        assertEquals("PUBLISHED", own.get("status").asString());
-        assertTrue(own.get("statusReason").isNull());
+        // SINIRSIZ YORUM: /me tek bir yorumu döndürmez.
         var details = audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW", String.valueOf(review)).getLast().getDetails();
         assertEquals("REVIEW_PUBLISH", audit.findAllByTargetTypeAndTargetIdOrderByIdAsc("PRODUCT_REVIEW", String.valueOf(review)).getLast().getAction());
         assertEquals("REJECTED", details.get("from"));

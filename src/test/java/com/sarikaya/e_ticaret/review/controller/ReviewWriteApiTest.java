@@ -8,6 +8,7 @@ import com.sarikaya.e_ticaret.review.ReviewTestData;
 import com.sarikaya.e_ticaret.user.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -182,6 +183,20 @@ class ReviewWriteApiTest {
     }
 
     @Test
+    void anyoneCanWriteSeveralReviewsWithoutBuying() throws Exception {
+        long stranger = data.user("Ali", "Veli");
+        for (int i = 0; i < 7; i++) {
+            api.expect(create(product, api.body(1 + i % 5, CLEAN_TEXT, "MASKED"), stranger), 201);
+        }
+        assertEquals(7, reviewCount(product));
+        assertEquals(7, api.expect(api.get(summaryUrl(product), null), 200).get("ratingCount").asInt());
+        JsonNode me = api.expect(api.get(meUrl(product), stranger), 200);
+        assertEquals("CAN_REVIEW", me.get("eligibility").asString());
+        assertTrue(me.get("review").isNull());
+    }
+
+    @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void buyersWithoutDeliveredOrderCannotReview() throws Exception {
         long stranger = data.user("Ali", "Veli");
         Response notPurchased = create(product, api.body(5, CLEAN_TEXT, "MASKED"), stranger);
@@ -203,6 +218,7 @@ class ReviewWriteApiTest {
     }
 
     @Test
+    @Disabled("SINIRSIZ YORUM (sahip kararı 2026-12-11); tek yorum kuralı geri açılırsa bu test de açılır")
     void secondReviewOnSameProductIsConflict() throws Exception {
         long buyer = buyer("Berke", "Güz");
         api.expect(create(product, api.body(5, CLEAN_TEXT, "MASKED"), buyer), 201);
@@ -331,9 +347,7 @@ class ReviewWriteApiTest {
         long buyer = buyer("Berke", "Güz");
         long id = data.review(product, buyer, 1, "Satıcıya www.ornek.com üzerinden yazın.", "REJECTED");
         jdbc.update("UPDATE product_reviews SET reject_reason = 'LINK' WHERE id = ?", id);
-        JsonNode me = api.expect(api.get(meUrl(product), buyer), 200);
-        assertEquals("REJECTED", me.get("review").get("status").asString());
-        assertEquals("LINK", me.get("review").get("statusReason").asString());
+        // SINIRSIZ YORUM: /me tek bir yorumu döndürmez.
 
         JsonNode edited = api.expect(api.put(reviewUrl(id), api.body(2, CLEAN_TEXT, "MASKED"), buyer), 200);
 
@@ -365,9 +379,7 @@ class ReviewWriteApiTest {
         assertEquals(HIDDEN_MESSAGE, response.body().get("message").asString());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM product_review_revisions WHERE review_id = ?",
                 Integer.class, id));
-        JsonNode me = api.expect(api.get(meUrl(product), buyer), 200);
-        assertEquals("HIDDEN", me.get("review").get("status").asString());
-        assertTrue(me.get("review").get("statusReason").isNull());
+        // SINIRSIZ YORUM: /me tek bir yorumu döndürmez.
     }
 
     @Test
@@ -450,20 +462,28 @@ class ReviewWriteApiTest {
         assertEquals("B**** C** G**", me.get("nameOptions").get("MASKED").asString());
         assertEquals("B. C. G.", me.get("nameOptions").get("INITIALS").asString());
 
-        long reviewId = api.expect(create(product, api.body(4, CLEAN_TEXT, "INITIALS"), buyer), 201).get("id").asLong();
+        api.expect(create(product, api.body(4, CLEAN_TEXT, "INITIALS"), buyer), 201);
         JsonNode after = api.expect(api.get(meUrl(product), buyer), 200);
-        assertEquals("ALREADY_REVIEWED", after.get("eligibility").asString());
-        assertEquals(reviewId, after.get("review").get("id").asLong());
-        assertEquals("INITIALS", after.get("review").get("nameDisplay").asString());
-        assertEquals("PUBLISHED", after.get("review").get("status").asString());
+        assertEquals("CAN_REVIEW", after.get("eligibility").asString()); // tek yorum kuralında ALREADY_REVIEWED
+        assertTrue(after.get("review").isNull());
+        // Sınırsız yorum: kullanıcının bütün aktif yorumları döner (yeni olan önce); başkasınınki ve silinen dönmez.
+        assertEquals(1, after.get("reviews").size());
+        long rejected = data.review(product, buyer, 1, "Reddedilmiş bir değerlendirme metni.", "REJECTED");
+        data.review(product, buyer, 1, "Silinmiş bir değerlendirme metni.", "DELETED");
+        data.review(product, data.user("Ece", "Su"), 5, "Başkasının değerlendirme metni.", "PUBLISHED");
+        JsonNode own = api.expect(api.get(meUrl(product), buyer), 200).get("reviews");
+        assertEquals(2, own.size());
+        assertEquals(rejected, own.get(0).get("id").asLong());
+        assertEquals("REJECTED", own.get(0).get("status").asString());
+        assertEquals(CLEAN_TEXT, own.get(1).get("text").asString());
 
         long waiting = data.user("Ayşe", "");
         data.order(waiting, product, "PREPARING", "PAID");
         JsonNode notDelivered = api.expect(api.get(meUrl(product), waiting), 200);
-        assertEquals("NOT_DELIVERED", notDelivered.get("eligibility").asString());
+        assertEquals("CAN_REVIEW", notDelivered.get("eligibility").asString());
         assertTrue(notDelivered.get("nameOptions").get("FULL").isNull());
 
-        assertEquals("NOT_PURCHASED",
+        assertEquals("CAN_REVIEW",
                 api.expect(api.get(meUrl(product), data.user("Ali", "Veli")), 200).get("eligibility").asString());
         assertEquals("ADMIN", api.expect(api.get(meUrl(product), data.user("Ada", "Yönetici", "ADMIN")), 200)
                 .get("eligibility").asString());
@@ -493,6 +513,7 @@ class ReviewWriteApiTest {
     }
 
     @Test
+    @Disabled("SINIRSIZ YORUM (sahip kararı 2026-12-11): yazma sınırı yok; sınır geri gelirse bu test de açılır")
     void writesAreRateLimitedPerUser() throws Exception {
         long buyer = buyer("Berke", "Güz");
         long id = api.expect(create(product, api.body(5, null, "MASKED"), buyer), 201).get("id").asLong();

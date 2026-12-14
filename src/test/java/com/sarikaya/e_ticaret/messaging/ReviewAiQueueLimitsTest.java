@@ -61,6 +61,8 @@ class ReviewAiQueueLimitsTest {
         limits(queues, EVENTS + ".retry.3", 120_000, 500, MIB, "drop-head");
         limits(queues, "review-ai.analysis-requests", 6 * HOUR, 5000, 32 * MIB, "reject-publish");
         limits(queues, "review-ai.analysis-requests.dlq", HOUR, 100, 8 * MIB, "drop-head");
+        limits(queues, "review-ai.power-requests", 15_000, 1, 65_536, "drop-head");
+        limits(queues, "backend.review-ai-status", 30_000, 5, 65_536, "drop-head");
 
         long bytes = 0;
         int count = 0;
@@ -70,8 +72,8 @@ class ReviewAiQueueLimitsTest {
                 bytes += queue.getValue().get("x-max-length-bytes").asLong();
             }
         }
-        assertEquals(10, count, "sınırı sınanmamış yorum kuyruğu kalmamalı");
-        assertEquals(73 * MIB, bytes);
+        assertEquals(12, count, "sınırı sınanmamış yorum kuyruğu kalmamalı");
+        assertEquals(73 * MIB + 2 * 65_536, bytes);
     }
 
     /** Süresi dolan ya da atılan mesaj son duraktan (DLQ, unrouted) başka yere taşınmaz. */
@@ -153,7 +155,7 @@ class ReviewAiQueueLimitsTest {
     }
 
     private static boolean isReview(String name) {
-        return name.startsWith("review") || name.startsWith(EVENTS);
+        return name.startsWith("review") || name.startsWith("backend.review-ai-");
     }
 
     private static Map<String, JsonNode> queues() throws Exception {

@@ -1,4 +1,4 @@
-"""Giriş noktası: ayarları okur, modelleri yükler, sağlık uçlarını, analiz ve (açıksa) özet tüketicisini başlatır.
+"""Yapay zekâ süreci (konteynerde app.power başlatır ve durdurur): ayarları okur, modelleri yükler, sağlık uçlarını, analiz ve (açıksa) özet tüketicisini başlatır.
 
 Özet (review-ai.summary-requests): SUMMARY_WRITER=openrouter (OPENROUTER_API_KEY) ya da claude (ANTHROPIC_API_KEY)
 ise ayrı iş parçacığında dış modelle yazılır (kendi özet modelimiz hazır olana kadar). Yoksa tüketici başlamaz.
@@ -20,7 +20,8 @@ def main():
     torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "1")))
     url = os.environ["RABBITMQ_URL"]
     state = {"consumer": None}
-    serve(lambda: state["consumer"] is not None and state["consumer"].connected.is_set())
+    serve(lambda: state["consumer"] is not None and state["consumer"].connected.is_set(),
+          int(os.environ.get("HEALTH_PORT", "8083")))
     consumer = Consumer(url, Models(os.environ.get("MODEL_DIR", "/models")))
     state["consumer"] = consumer
 

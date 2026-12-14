@@ -81,10 +81,10 @@ docker compose run --rm rabbitmq-init-apps       # ödeme topolojisi ve diğer k
 | Kullanıcı (`.env`) | Etiket | configure | write | read |
 |---|---|---|---|---|
 | `RABBITMQ_USER` (yönetici) | administrator | `.*` | `.*` | `.*` |
-| `RABBITMQ_BACKEND_USER` (`backend`) | — | `^$` | `^(amq\.default\|payments\|cargo\|reviews)$` | `^backend\.(payment\|shipment\|review-ai)-events(\.dlq\|\.retry\.[1-3])?$` |
+| `RABBITMQ_BACKEND_USER` (`backend`) | — | `^$` | `^(amq\.default\|payments\|cargo\|reviews)$` | `^backend\.((payment\|shipment\|review-ai)-events(\.dlq\|\.retry\.[1-3])?\|review-ai-status)$` |
 | `RABBITMQ_IYZICO_USER` (`iyzico`) | — | `^$` | `^payments$` | `^iyzico\.charge-requests$` |
 | `RABBITMQ_CARGO_USER` (`cargo`) | — | `^$` | `^(cargo\|cargo\.retry)$` | `^cargo\.shipment-requests$` |
-| `RABBITMQ_REVIEW_AI_USER` (`review_ai`) | — | `^$` | `^reviews$` | `^review-ai\.summary-requests$` |
+| `RABBITMQ_REVIEW_AI_USER` (`review_ai`) | — | `^$` | `^reviews$` | `^review-ai\.(summary\|analysis\|power)-requests$` |
 | `RABBITMQ_PANEL_USER` (`panel`) | monitoring | `^$` | `^$` | `^$` |
 
 Konu izinleri (topic exchange'lerde yayın anahtarı; kaydı olmayan exchange her anahtara izin verirdi):

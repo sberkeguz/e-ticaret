@@ -41,6 +41,15 @@ public final class ReviewAiTopology {
     public static final String ANALYSIS_FAILED_TYPE = "ReviewAnalysisFailed";
     public static final String TOPICS_PROPOSED_TYPE = "ReviewTopicsProposed";
 
+    /**
+     * Aç/kapat düğmesi ({@link ReviewAiPower}): istenen durum (backend → servis) ve servisin bildirdiği durum. Durum
+     * ayrı kuyruktadır: birkaç saniyede bir yinelenen bildirim, sınırlı olay kuyruğundaki sonuçları dışarı itmesin.
+     */
+    public static final String POWER_ROUTING_KEY = "commands.review-ai.power";
+    public static final String POWER_REQUESTED_TYPE = "ReviewAiPowerRequested";
+    public static final String STATUS_QUEUE = "backend.review-ai-status";
+    public static final String STATUS_REPORTED_TYPE = "ReviewAiStatusReported";
+
     private ReviewAiTopology() {
     }
 }

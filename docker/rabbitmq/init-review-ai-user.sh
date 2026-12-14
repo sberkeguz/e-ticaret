@@ -47,6 +47,8 @@
 #   Q.retry.1/2/3                    5/30/120 sn 500  1 MiB   drop-head (en eski erken Q'ya döner)
 #   review-ai.analysis-requests      6 saat   5000   32 MiB   reject-publish (analiz ve konu keşfi komutları)
 #   review-ai.analysis-requests.dlq  1 saat    100    8 MiB   drop-head
+#   review-ai.power-requests         15 sn       1   64 KiB   drop-head (aç/kapat: yalnız son istek geçerli)
+#   backend.review-ai-status         30 sn       5   64 KiB   drop-head (servisin bildirdiği durum)
 #   Toplam en çok 73 MiB gövde (her kuyruk sınırını en çok bir mesaj aşabilir; onay bekleyen mesajlar sayılmaz).
 # İstek süresi istekteki expiresAt (6 saat) ile aynıdır. İstek kuyruğunda süresi dolan ya da reddedilen mesaj DLQ'da
 # en çok 1 saat daha kalır: geri çekilen yorum metni kuyruklarda toplam en çok 7 saat durur. DLQ ve unrouted'ın DLX'i
@@ -171,7 +173,7 @@ exchange reviews topic '{"alternate-exchange":"reviews.unrouted"}'
 # betik kullanıcıyı kurduktan sonra exchange'i görüp aynı kaydı yazar (bkz. init-app-users.sh'nin sonu).
 if exists "/users/$BACKEND_USER"; then
   call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
-    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover)$","read":"^$"}'
+    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover|review-ai\\.power)$","read":"^$"}'
 else
   echo "rabbitmq-init-review-ai: $BACKEND_USER kullanicisi yok; reviews konu iznini init-app-users.sh yazar"
 fi
@@ -188,6 +190,11 @@ queue review-ai.analysis-requests.dlq "{$(limits 3600000 100 8388608 drop-head)}
 queue review-ai.analysis-requests \
   "{\"x-dead-letter-exchange\":\"reviews.dlx\",\"x-dead-letter-routing-key\":\"review-ai.analysis-requests.dlq\",$(limits 21600000 5000 33554432 reject-publish)}"
 
+# Aç/kapat butonu: istenen durum (site → servis) ve bildirilen durum (servis → site). İkisi de birkaç saniyede bir
+# yenilenir; eski mesajın değeri yoktur, bu yüzden çok kısa ömürlü ve küçüktür, DLQ'ları yoktur.
+queue review-ai.power-requests "{$(limits 15000 1 65536 drop-head)}"
+queue backend.review-ai-status "{$(limits 30000 5 65536 drop-head)}"
+
 # 3) bağlar
 bind reviews.unrouted reviews.unrouted ''
 bind reviews.dlx review-ai.summary-requests.dlq review-ai.summary-requests.dlq
@@ -198,12 +205,14 @@ bind reviews review-ai.analysis-requests commands.review-analysis.analyze
 bind reviews review-ai.analysis-requests commands.review-topics.discover
 bind reviews backend.review-ai-events 'review.analysis.#'
 bind reviews backend.review-ai-events 'review.topics.#'
+bind reviews review-ai.power-requests commands.review-ai.power
+bind reviews backend.review-ai-status 'review.status.#'
 
 # 4) kullanıcı, izinler, konu izni (şifre değiştiyse güncellenir)
 call PUT "/users/$REVIEW_AI_USER" "{\"password\":\"$(esc "$REVIEW_AI_PASSWORD")\",\"tags\":\"\"}"
 call PUT "/permissions/$VHOST/$REVIEW_AI_USER" \
-  '{"configure":"^$","write":"^reviews$","read":"^review-ai\\.(summary|analysis)-requests$"}'
+  '{"configure":"^$","write":"^reviews$","read":"^review-ai\\.(summary|analysis|power)-requests$"}'
 call PUT "/topic-permissions/$VHOST/$REVIEW_AI_USER" \
-  '{"exchange":"reviews","write":"^review\\.(summary\\.(generated|failed)|analysis\\.(completed|failed)|topics\\.proposed)$","read":"^$"}'
+  '{"exchange":"reviews","write":"^review\\.(summary\\.(generated|failed)|analysis\\.(completed|failed)|topics\\.proposed|status\\.reported)$","read":"^$"}'
 
 echo "rabbitmq-init-review-ai: yorum yapay zeka kullanicisi, topolojisi ve izinleri hazir"

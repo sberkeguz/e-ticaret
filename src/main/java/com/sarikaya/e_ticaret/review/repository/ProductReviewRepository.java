@@ -2,6 +2,7 @@ package com.sarikaya.e_ticaret.review.repository;
 
 import com.sarikaya.e_ticaret.review.entity.ProductReview;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -41,6 +42,15 @@ public interface ProductReviewRepository extends JpaRepository<ProductReview, Lo
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from ProductReview r where r.id = :id")
     Optional<ProductReview> findByIdForUpdate(@Param("id") Long id);
+
+    /** Kullanıcının bir üründeki aktif yorumları, yeni olan önce (ürün sayfasındaki kendi yorum kartları). */
+    @Query("""
+            select r from ProductReview r
+            where r.productId = :productId and r.userId = :userId
+              and r.status <> com.sarikaya.e_ticaret.review.entity.ReviewStatus.DELETED
+            order by r.id desc""")
+    List<ProductReview> findActiveByUserAndProduct(@Param("userId") Long userId, @Param("productId") Long productId,
+                                                   Limit limit);
 
     /** Kullanıcının aktif yorumları (Siparişlerim bağlantıları için). */
     @Query("""

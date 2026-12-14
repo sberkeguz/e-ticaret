@@ -15,20 +15,22 @@ interface ReviewWriteAreaProps {
     onChanged: () => void;
 }
 
+/** İlk bakışta gösterilen kendi yorum kartı sayısı; fazlası düğmeyle açılır. */
+const OWN_VISIBLE = 3;
+
 /**
  * Bölümün kullanıcıya özel kısmı. Misafire giriş bağlantısı, yöneticiye hiçbir şey (yönetici yorum yazamaz),
- * hakkı olmayana sebebini anlatan mesaj, hakkı olana form, yorumu olana "Sizin değerlendirmeniz" kartı
- * (düzenle/sil ile) gösterilir. Yönetici gizlediyse düzenle düğmesi yoktur; silme her durumda açıktır.
+ * hakkı olmayana sebebini anlatan mesaj, hakkı olana form; altında her yorumu için "Sizin değerlendirmeniz" kartı
+ * (düzenle/sil ile) gösterilir. Düzenlerken yeni yorum formu yerine düzenleme formu açılır. Yönetici gizlediyse düzenle düğmesi yoktur; silme her durumda açıktır.
  */
 export default function ReviewWriteArea({ productId, loggedIn, admin, me, onChanged }: ReviewWriteAreaProps) {
     const [savedCount, setSavedCount] = useState(0);
-    const [editing, setEditing] = useState(false);
+    const [editingId, setEditingId] = useState<number | null>(null);
     const [notice, setNotice] = useState("");
-    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [deletingReview, setDeletingReview] = useState<OwnReview | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [deleteError, setDeleteError] = useState("");
-    /** Sunucunun silmeyi onayladığı yorum: /me yeniden okunurken kartı (ve "Sil" düğmesi) gösterilmez. */
-    const [removedId, setRemovedId] = useState<number | null>(null);
+    const [showAll, setShowAll] = useState(false);
 
     if (!loggedIn) {
         return <p className="review-login"><Link className="button button-quiet" to={reviewLoginPath(productId)}>{TEXTS.loginToReview}</Link></p>;
@@ -44,83 +46,79 @@ export default function ReviewWriteArea({ productId, loggedIn, admin, me, onChan
     }
 
     const data = me.state.data;
-    const { eligibility, nameOptions } = data;
-    const review = data.review && data.review.id !== removedId ? data.review : null;
-    const awaitingAfterDelete = Boolean(data.review) && data.review?.id === removedId;
+    const { eligibility, nameOptions, reviews } = data;
+    const editing = reviews.find((review) => review.id === editingId) ?? null;
 
     const saved = (updated: OwnReview) => {
         // SINIRSIZ YORUM (2026-12-11): kayıttan sonra form boş olarak açık kalır, yeni yorum yazılabilir.
-        // Geri almak için: me.set({ ...data, eligibility: "ALREADY_REVIEWED", review: updated });
-        me.set({ ...data, eligibility: "CAN_REVIEW", review: null });
+        const others = reviews.filter((review) => review.id !== updated.id);
+        me.set({ ...data, reviews: [updated, ...others].sort((a, b) => b.id - a.id) });
         setSavedCount((count) => count + 1);
-        setEditing(false);
+        setEditingId(null);
         setNotice(updated.status === "PUBLISHED" ? TEXTS.published : "");
         invalidateMyReviews();
         onChanged();
     };
 
     const remove = async () => {
-        if (!review || deleting) return;
+        if (!deletingReview || deleting) return;
         setDeleting(true);
         setDeleteError("");
-        const result = await deleteReview(review.id);
+        const result = await deleteReview(deletingReview.id);
         setDeleting(false);
         if (!result.ok) { setDeleteError(result.message); return; }
-        setConfirmDelete(false);
-        setEditing(false);
-        setRemovedId(review.id);
+        me.set({ ...data, reviews: reviews.filter((review) => review.id !== deletingReview.id) });
+        setDeletingReview(null);
         setNotice(TEXTS.deleted);
         invalidateMyReviews();
-        me.reload();
         onChanged();
     };
 
-    const banner = notice && <p className="success-banner" role="status">{notice}</p>;
-
-    if (review && editing) {
-        return (
-            <ReviewForm productId={productId} nameOptions={nameOptions} existing={review} focusOnOpen onSaved={saved} onCancel={() => setEditing(false)} />
-        );
-    }
-
-    if (review) {
-        return (
-            <>
-                {banner}
+    const visible = showAll ? reviews : reviews.slice(0, OWN_VISIBLE);
+    return (
+        <>
+            {notice && <p className="success-banner" role="status">{notice}</p>}
+            {editing ? (
+                <ReviewForm key={editing.id} productId={productId} nameOptions={nameOptions} existing={editing} focusOnOpen onSaved={saved} onCancel={() => setEditingId(null)} />
+            ) : eligibility === "NOT_PURCHASED" ? (
+                <p className="review-notice">{TEXTS.notPurchased}</p>
+            ) : eligibility === "NOT_DELIVERED" ? (
+                <p className="review-notice">{TEXTS.notDelivered}</p>
+            ) : eligibility === "CAN_REVIEW" ? (
+                <ReviewForm key={`new-${savedCount}`} productId={productId} nameOptions={nameOptions} onSaved={saved} />
+            ) : null}
+            {visible.filter((review) => review !== editing).map((review) => (
                 <OwnReviewCard
+                    key={review.id}
                     review={review}
                     actions={(
                         <div className="review-actions">
                             {review.status !== "HIDDEN" && (
-                                <button className="button button-quiet" type="button" onClick={() => { setNotice(""); setEditing(true); }}>Düzenle</button>
+                                <button className="button button-quiet" type="button" onClick={() => { setNotice(""); setEditingId(review.id); }}>Düzenle</button>
                             )}
-                            <button className="button button-danger" type="button" onClick={() => { setDeleteError(""); setConfirmDelete(true); }}>Sil</button>
+                            <button className="button button-danger" type="button" onClick={() => { setDeleteError(""); setDeletingReview(review); }}>Sil</button>
                         </div>
                     )}
                 />
-                {confirmDelete && (
-                    <ConfirmDialog
-                        title="Değerlendirmeyi sil"
-                        confirmLabel="Sil"
-                        busyLabel="Siliniyor…"
-                        busy={deleting}
-                        onConfirm={() => { void remove(); }}
-                        onCancel={() => setConfirmDelete(false)}
-                    >
-                        <p>{TEXTS.deleteConfirm}</p>
-                        {deleteError && <p className="error-banner" role="alert">{deleteError}</p>}
-                    </ConfirmDialog>
-                )}
-            </>
-        );
-    }
-
-    // Silme onaylandı, yeni yazma hakkı sunucudan okunuyor: yalnızca "silindi" bildirimi görünür.
-    if (awaitingAfterDelete) return banner || null;
-    if (eligibility === "NOT_PURCHASED") return <>{banner}<p className="review-notice">{TEXTS.notPurchased}</p></>;
-    if (eligibility === "NOT_DELIVERED") return <>{banner}<p className="review-notice">{TEXTS.notDelivered}</p></>;
-    if (eligibility === "CAN_REVIEW") {
-        return <>{banner}<ReviewForm key={`${notice}-${savedCount}`} productId={productId} nameOptions={nameOptions} onSaved={saved} /></>;
-    }
-    return banner || null;
+            ))}
+            {reviews.length > visible.length && (
+                <button className="button button-quiet" type="button" onClick={() => setShowAll(true)}>
+                    Diğer {reviews.length - visible.length} değerlendirmenizi göster
+                </button>
+            )}
+            {deletingReview && (
+                <ConfirmDialog
+                    title="Değerlendirmeyi sil"
+                    confirmLabel="Sil"
+                    busyLabel="Siliniyor…"
+                    busy={deleting}
+                    onConfirm={() => { void remove(); }}
+                    onCancel={() => setDeletingReview(null)}
+                >
+                    <p>{TEXTS.deleteConfirm}</p>
+                    {deleteError && <p className="error-banner" role="alert">{deleteError}</p>}
+                </ConfirmDialog>
+            )}
+        </>
+    );
 }

@@ -64,7 +64,10 @@ export interface OwnReview extends StoreReview {
 /** GET /api/products/{id}/reviews/me */
 export interface MyReviewState {
     eligibility: ReviewEligibility;
+    /** Tek yorum kuralından kalma; sınırsız yorumda hep null. */
     review: OwnReview | null;
+    /** Kullanıcının bu üründeki yorumları, yeni olan önce. */
+    reviews: OwnReview[];
     nameOptions: { FULL: string | null; MASKED: string; INITIALS: string };
 }
 

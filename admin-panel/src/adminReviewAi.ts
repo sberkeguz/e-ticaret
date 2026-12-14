@@ -21,6 +21,15 @@ export interface ReviewAnalysis {
     mismatchScore: number | null; sentimentPositive: number | null; topicsFixed: boolean; topics: TopicRef[];
 }
 
+/** Yapay zekânın aç/kapat durumu. DISABLED: bu kurulumda düğme yok. */
+export type ReviewAiState = "DISABLED" | "OFF" | "STARTING" | "ON" | "STOPPING" | "ERROR" | "NO_RESPONSE";
+export interface ReviewAiPower { state: ReviewAiState; wanted: boolean; pendingReviews: number }
+
+export const fetchReviewAiPower = () => request<ReviewAiPower>("/api/admin/review-ai/power");
+export const setReviewAiPower = (on: boolean) => request<ReviewAiPower>("/api/admin/review-ai/power", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }),
+});
+
 export const MISMATCH_PAGE_SIZE = 20;
 
 export const MISMATCH_STATE_LABELS: Record<MismatchState, string> = {

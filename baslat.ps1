@@ -96,6 +96,12 @@ Start-Process "http://localhost:15672/autologin.html"
 Start-Process "http://localhost:3001"
 Start-Process "http://localhost:5050"
 
+# 5) Yorum yapay zekâsı: uykuda başlar, yönetici panelindeki "Aç" butonuyla çalışır. Bilerek ngrok'tan sonradır:
+# derlemesi uzun sürse ya da takılsa bile site ve 3D Secure dönüşü çalışır. Kurulamazsa site onsuz açılır.
+Step "Yorum yapay zekâsı"
+docker compose --profile ai up -d --build review-ai-service
+if ($LASTEXITCODE -ne 0) { Write-Host "    UYARI: yorum yapay zekâsı başlatılamadı; site onsuz çalışır." -ForegroundColor Yellow }
+
 Write-Host ""
 Ok "Her şey çalışıyor. Bu pencere 10 saniye sonra kapanacak."
 Start-Sleep -Seconds 10

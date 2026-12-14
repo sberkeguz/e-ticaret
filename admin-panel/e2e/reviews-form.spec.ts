@@ -104,7 +104,8 @@ test("gönderim: düğme pasif ve 'Gönderiliyor…', çift tıklama tek istek; 
     await expect(section(page).getByRole("status").filter({ hasText: "Değerlendirmeniz yayımlandı." })).toBeVisible();
     await expect(own(page)).toContainText("Yayında");
     await expect(own(page)).toContainText("Gayet güzel, tavsiye ederim.");
-    await expect(form(page)).toHaveCount(0);
+    // SINIRSIZ YORUM (2026-12-11): form boş olarak açık kalır.
+    await expect(form(page).getByLabel("Yorumunuz (isteğe bağlı)")).toHaveValue("");
     await expect(section(page)).toContainText("3,0 ★ · 2 Değerlendirme · 2 Yorum");
     expect(writes(state)).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -178,6 +179,30 @@ test("düzenleme: form dolu açılır, kaydedince 'Düzenlendi' görünür", asy
     await expect(own(page)).toContainText("Fikrim değişti, orta karar.");
     expect(writes(state).map((request) => `${request.method} ${request.path}`)).toEqual(["PUT /api/reviews/7"]);
     expect(writes(state)[0]!.body).toEqual({ rating: 3, text: "Fikrim değişti, orta karar.", nameDisplay: "INITIALS" });
+});
+
+test("birden çok yorum: her biri ayrı düzenlenir ve silinir; üçten fazlası düğmeyle açılır", async ({ page }) => {
+    const mine = [11, 12, 13, 14].map((id) => storeReview(id, { mine: true, text: `Benim ${id}. yorumum.`, status: id === 13 ? "REJECTED" : "PUBLISHED" }));
+    const { state } = await openProduct(page, () => {}, mine);
+    await expect(own(page)).toHaveCount(3);
+    await expect(own(page).first()).toContainText("Benim 14. yorumum.");
+    await expect(form(page)).toHaveCount(1); // yeni yorum da yazılabilir
+    await page.getByRole("button", { name: "Diğer 1 değerlendirmenizi göster" }).click();
+    await expect(own(page)).toHaveCount(4);
+
+    const rejected = own(page).filter({ hasText: "Benim 13. yorumum." });
+    await rejected.getByRole("button", { name: "Düzenle" }).click();
+    await expect(form(page)).toHaveCount(1);
+    await expect(form(page).getByLabel("Yorumunuz (isteğe bağlı)")).toHaveValue("Benim 13. yorumum.");
+    await form(page).getByLabel("Yorumunuz (isteğe bağlı)").fill("Düzeltilmiş yorum.");
+    await form(page).getByRole("button", { name: "Kaydet" }).click();
+    await expect(own(page).filter({ hasText: "Düzeltilmiş yorum." })).toHaveCount(1);
+
+    await own(page).filter({ hasText: "Benim 11. yorumum." }).getByRole("button", { name: "Sil" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Sil" }).click();
+    await expect(own(page)).toHaveCount(3);
+    await expect(section(page)).not.toContainText("Benim 11. yorumum.");
+    expect(writes(state).map((request) => `${request.method} ${request.path}`)).toEqual(["PUT /api/reviews/13", "DELETE /api/reviews/11"]);
 });
 
 test("reddedilen yorum: durum ve kısa sebep görünür, yakalanan kelime görünmez; düzenlenebilir", async ({ page }) => {

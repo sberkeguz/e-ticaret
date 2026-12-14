@@ -48,7 +48,7 @@ class ReviewConcurrencyTest {
     }
 
     @Test
-    void twoParallelPostsCreateOneReviewAndOneConflict() throws Exception {
+    void twoParallelPostsAreBothSavedAndCounted() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int round = 0; round < ROUNDS; round++) {
@@ -69,15 +69,12 @@ class ReviewConcurrencyTest {
                 for (Future<Response> call : calls) {
                     Response response = call.get(30, TimeUnit.SECONDS);
                     statuses.add(response.status());
-                    if (response.status() == 409) {
-                        assertEquals("REVIEW_ALREADY_EXISTS", response.code());
-                    }
                 }
-                statuses.sort(null);
-                assertEquals(List.of(201, 409), statuses, "tur " + round);
-                assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM product_reviews WHERE product_id = ?",
+                // SINIRSIZ YORUM (2026-12-11): ikisi de kaydedilir; tek yorum kuralında sonuç 201 + 409 idi.
+                assertEquals(List.of(201, 201), statuses, "tur " + round);
+                assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM product_reviews WHERE product_id = ?",
                         Integer.class, product));
-                assertEquals(1, jdbc.queryForObject(
+                assertEquals(2, jdbc.queryForObject(
                         "SELECT rating_count FROM product_review_stats WHERE product_id = ?", Integer.class, product));
             }
         } finally {

@@ -99,7 +99,8 @@ const published = (mock: ReviewMock, productId: number) =>
     mock.reviews.filter((review) => review.productId === productId && review.status === "PUBLISHED");
 
 const mineFor = (mock: ReviewMock, productId: number) =>
-    mock.reviews.find((review) => review.productId === productId && review.mine && review.status !== "DELETED");
+    mock.reviews.filter((review) => review.productId === productId && review.mine && review.status !== "DELETED")
+        .sort((a, b) => b.id - a.id);
 
 /** Eşitlikte yeni olan önce gelir (sonra id). */
 const newestFirst = (a: MockReview, b: MockReview) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id;
@@ -169,18 +170,15 @@ export async function handleReviewRoute(route: Route, mock: ReviewMock, { method
     if ((match = path.match(/^\/api\/products\/(\d+)\/reviews\/me$/)) && method === "GET") {
         const productId = Number(match[1]);
         const own = mineFor(mock, productId);
+        // Sunucu 2026-12-11'den beri yorumu olana da CAN_REVIEW döner (sınırsız yorum, satın alma şartı yok).
         const eligibility: ReviewEligibility = role === "ADMIN" ? "ADMIN"
-            : own ? "ALREADY_REVIEWED" : mock.eligibility[productId] ?? "NOT_PURCHASED";
-        await json(route, { eligibility, review: own ? toOwn(own) : null, nameOptions: mock.nameOptions });
+            : own.length > 0 ? "CAN_REVIEW" : mock.eligibility[productId] ?? "NOT_PURCHASED";
+        await json(route, { eligibility, review: null, reviews: own.map(toOwn), nameOptions: mock.nameOptions });
         return true;
     }
     if ((match = path.match(/^\/api\/products\/(\d+)\/reviews$/)) && method === "POST") {
         const productId = Number(match[1]);
         if (role === "ADMIN") { await error(route, 403, "ADMIN_CANNOT_REVIEW", "Yönetici değerlendirme yazamaz."); return true; }
-        if (mineFor(mock, productId)) {
-            await error(route, 409, "REVIEW_ALREADY_EXISTS", "Bu ürünü zaten değerlendirdiniz. Mevcut değerlendirmenizi düzenleyebilirsiniz.");
-            return true;
-        }
         if ((mock.eligibility[productId] ?? "NOT_PURCHASED") !== "CAN_REVIEW") {
             await error(route, 403, "REVIEW_NOT_ELIGIBLE", "Yalnızca bu ürünü satın alıp teslim alan müşteriler değerlendirme yapabilir.");
             return true;

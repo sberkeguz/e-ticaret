@@ -139,8 +139,10 @@ class ReviewCoreQaTest {
                 data.order(user, product, order.name(), payment);
                 Result expected = expected(order, payment);
                 Result actual = eligibility.evaluate(user, Role.USER, product);
-                if (expected != actual) {
-                    wrong.add(order + "+" + payment + ": " + actual + " (beklenen " + expected + ")");
+                // SATIN ALMA ŞARTI KAPALI (2026-12-11): hak herkese açık; tablo yalnız rozeti denetler.
+                // Şart geri açılırsa: if (expected != actual) {
+                if (actual != Result.CAN_REVIEW) {
+                    wrong.add(order + "+" + payment + ": " + actual + " (beklenen CAN_REVIEW)");
                 }
                 assertEquals(expected == Result.CAN_REVIEW, eligibility.verifiedPurchase(user, product),
                         order + "+" + payment);

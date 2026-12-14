@@ -6,6 +6,7 @@ import com.sarikaya.e_ticaret.review.service.ReviewEligibility.Result;
 import com.sarikaya.e_ticaret.user.entity.Role;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -44,7 +45,18 @@ class ReviewEligibilityTest {
         assertEquals(Result.CAN_REVIEW, withOrder("DELIVERED", "REVIEW"));
     }
 
+    /** Şart kapalıyken sipariş durumu yorum hakkını etkilemez; "satın aldı" rozeti ise yalnız teslim alana çıkar. */
     @Test
+    void anyoneCanReviewButBadgeStillNeedsDelivery() {
+        long stranger = data.user("Ali", "Veli");
+        assertEquals(Result.CAN_REVIEW, eligibility.evaluate(stranger, Role.USER, product));
+        assertFalse(eligibility.verifiedPurchase(stranger, product));
+        assertEquals(Result.CAN_REVIEW, withOrder("CANCELLED", "REFUNDED"));
+        assertEquals(Result.CAN_REVIEW, withOrder("PREPARING", "PAID"));
+    }
+
+    @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void deliveredButNotCollectedCannotReview() {
         assertEquals(Result.NOT_PURCHASED, withOrder("DELIVERED", "REFUNDED"));
         assertEquals(Result.NOT_PURCHASED, withOrder("DELIVERED", "CANCELLED"));
@@ -52,6 +64,7 @@ class ReviewEligibilityTest {
     }
 
     @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void cancelledExpiredPendingAndReviewOrdersCannotReview() {
         assertEquals(Result.NOT_PURCHASED, withOrder("CANCELLED", "REFUNDED"));
         assertEquals(Result.NOT_PURCHASED, withOrder("CANCELLED", "PAID"));
@@ -61,6 +74,7 @@ class ReviewEligibilityTest {
     }
 
     @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void preparingOrShippedWithCollectedPaymentIsWaitingForDelivery() {
         assertEquals(Result.NOT_DELIVERED, withOrder("PREPARING", "PAID"));
         assertEquals(Result.NOT_DELIVERED, withOrder("SHIPPED", "PAID"));
@@ -69,12 +83,14 @@ class ReviewEligibilityTest {
     }
 
     @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void noOrderAtAllIsNotPurchased() {
         long user = data.user("Ali", "Veli");
         assertEquals(Result.NOT_PURCHASED, eligibility.evaluate(user, Role.USER, product));
     }
 
     @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void anyDeliveredOrderWinsOverOtherOrders() {
         long user = data.user("Ali", "Veli");
         data.order(user, product, "CANCELLED", "REFUNDED");
@@ -86,6 +102,7 @@ class ReviewEligibilityTest {
     }
 
     @Test
+    @Disabled("SATIN ALMA ŞARTI KAPALI (sahip kararı 2026-12-11); şart geri açılırsa bu test de açılır")
     void otherUsersOrderOrOtherProductDoesNotCount() {
         long buyer = data.user("Ali", "Veli");
         long other = data.user("Ayşe", "Kaya");
