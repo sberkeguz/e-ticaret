@@ -12,6 +12,7 @@ import com.sarikaya.e_ticaret.exception.UsernameAlreadyExistsException;
 import com.sarikaya.e_ticaret.audit.repository.LoginHistoryRepository;
 import com.sarikaya.e_ticaret.user.repository.UserRepository;
 import com.sarikaya.e_ticaret.user.entity.Role;
+import com.sarikaya.e_ticaret.question.QuestionUserCleanup;
 import com.sarikaya.e_ticaret.review.service.ReviewUserCleanup;
 import com.sarikaya.e_ticaret.user.entity.User;
 import jakarta.validation.Valid;
@@ -35,6 +36,7 @@ public class AdminUserController {
     private final LoginHistoryRepository loginHistoryRepository;
     private final OrderRepository orderRepository;
     private final ReviewUserCleanup reviewUserCleanup;
+    private final QuestionUserCleanup questionUserCleanup;
 
     // listele: GET /api/admin/users
     @GetMapping
@@ -122,6 +124,7 @@ public class AdminUserController {
         if (orderRepository.existsByUserId(user.getId())) {
             throw new BadRequestException("Bu kullanıcının siparişleri olduğu için silinemez.");
         }
+        questionUserCleanup.beforeUserDelete(user.getId());
         reviewUserCleanup.beforeUserDelete(user.getId());
         loginHistoryRepository.deleteByUserId(user.getId());
         userRepository.delete(user);

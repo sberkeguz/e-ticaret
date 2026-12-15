@@ -105,3 +105,11 @@
 .review-ai-bar.moving { border-color: #f3dfb4; color: #8a5a00; background: #fff9ec; }
 .review-ai-bar p { margin: 4px 0 0; font-size: 12px; }
 .review-ai-bar-count { margin-left: 12px; white-space: nowrap; }
+
+/* Soru & Cevap (ProductQuestions) */
+.question-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.question-item { padding: 12px 14px; border: 1px solid #eef0f3; border-radius: 12px; background: #fff; min-width: 0; overflow-wrap: anywhere; }
+.question-text { margin: 0 0 4px; white-space: pre-line; }
+.question-answer { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #4f7cff; border-radius: 8px; background: #f6f8fc; white-space: pre-line; }
+.question-answer p { margin: 0 0 4px; }
+.question-mine { margin-bottom: 16px; }

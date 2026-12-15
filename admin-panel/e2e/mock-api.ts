@@ -4,6 +4,7 @@ import type {
 } from "../src/types/api";
 import { handleReviewRoute, newReviewMock, type ReviewMock } from "./mock-reviews";
 import { handleReturnRoute, newReturnsMock, type ReturnsMock } from "./mock-returns";
+import { handleQuestionRoute, newQuestionsMock, type QuestionsMock } from "./mock-questions";
 
 /** Sahte backend'in vereceği tek cevap. `body` metinse JSON olmayan (HTML) cevap gider. */
 export interface MockAnswer { status: number; body: unknown }
@@ -52,6 +53,8 @@ export interface MockState {
     reviews: ReviewMock;
     /** İade talepleri (e2e/mock-returns.ts). */
     returns: ReturnsMock;
+    /** Soru-cevap (e2e/mock-questions.ts). */
+    questions: QuestionsMock;
     /** Misafir: tarayıcıda oturum yok, yenileme reddedilir; POST /api/auth/login oturumu açar. */
     guest: boolean;
     /** Oturum düşmüş: tarayıcı girişli sanır ama yenileme reddedilir (yeniden giriş gerekir). */
@@ -130,6 +133,7 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         statusPatches: [],
         reviews: newReviewMock(),
         returns: newReturnsMock(),
+        questions: newQuestionsMock(),
         guest: false,
         refreshFails: false,
         tokenExpired: false,
@@ -190,6 +194,7 @@ const isPublic = (method: string, path: string): boolean => path.startsWith("/ap
     || path.startsWith("/api/user/")
     || (method === "GET" && /^\/api\/products(\/search|\/\d+)?$/.test(path))
     || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path))
+    || ((method === "GET" || method === "POST") && /^\/api\/products\/\d+\/questions$/.test(path))
     || path.startsWith("/api/guest/")
     || (method === "GET" && path === "/api/payments/availability");
 
@@ -410,6 +415,7 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
             return json(route, { state: "DISABLED", wanted: false, pendingReviews: 0 });
         }
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
+        if (await handleQuestionRoute(route, state.questions, { method, path, body, guest: !hasToken })) return;
         if (await handleReturnRoute(route, state.returns, { method, path, url, body }, (id, guest) => {
             const found = state.orders.find((item) => item.id === id);
             if (!found) return undefined;

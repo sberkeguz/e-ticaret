@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * tutulup uygulamaya aynen verilir (getInputStream / getReader).
  * <p>
  * Kapsanan yollar: /api/products/{id}/reviews[/...], /api/reviews[/...], /api/admin/reviews[/...],
- * /api/admin/review-filter-terms[/...]. Yol, Spring MVC'nin eşleştirdiği gibi çözülmüş (yüzde kodlaması
+ * /api/admin/review-filter-terms[/...], soru-cevap: /api/products/{id}/questions[/...], /api/admin/questions[/...]. Yol, Spring MVC'nin eşleştirdiği gibi çözülmüş (yüzde kodlaması
  * açılmış, ";..." parçası atılmış, çift eğik çizgi sadeleşmiş) halde denetlenir: "/api/products/7/r%65views"
  * de sınıra takılır. Bu uçlar JSON gövde alır; form gövdesi (getParameter ile okunan) beklenmez.
  * <p>
@@ -49,7 +49,7 @@ public class ReviewBodyLimitFilter extends OncePerRequestFilter {
     public static final int ORDER = -10_000;
 
     private static final Pattern REVIEW_PATHS = Pattern.compile(
-            "^/api/(products/[^/]+/reviews|reviews|admin/reviews|admin/review-filter-terms)(/.*)?$");
+            "^/api/(products/[^/]+/(reviews|questions)|reviews|admin/reviews|admin/review-filter-terms|admin/questions)(/.*)?$");
 
     private final ObjectMapper json;
     private final UrlPathHelper paths = new UrlPathHelper();

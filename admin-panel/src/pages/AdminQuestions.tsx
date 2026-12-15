@@ -1,0 +1,132 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+    ANSWER_MAX, type AdminQuestion, type AdminQuestionPage, type QuestionStatus, answerQuestion, fetchAdminQuestions, formatDate, rejectQuestion,
+} from "../questions";
+import { QUESTIONS_CHANGED_EVENT } from "../components/PendingQuestionsBadge";
+import "../reviews.css";
+
+const STATUS_LABEL: Record<QuestionStatus, string> = { PENDING: "Cevap bekliyor", PUBLISHED: "Yayında", REJECTED: "Reddedildi" };
+const STATUS_BADGE: Record<QuestionStatus, string> = { PENDING: "badge-amber", PUBLISHED: "badge-green", REJECTED: "badge-red" };
+
+/**
+ * Admin soru-cevap ekranı: bekleyen soruları cevaplar (cevap = yayın), reddeder; yayındaki cevabı düzeltir ya
+ * da kaldırır. Soru, cevap yazılana kadar mağazada görünmez.
+ */
+export default function AdminQuestions() {
+    const [status, setStatus] = useState<QuestionStatus>("PENDING");
+    const [page, setPage] = useState(0);
+    const [data, setData] = useState<AdminQuestionPage | null>(null);
+    const [error, setError] = useState("");
+    const [drafts, setDrafts] = useState<Record<number, string>>({});
+    const [busy, setBusy] = useState<number | null>(null);
+
+    const [reloadKey, setReloadKey] = useState(0);
+
+    useEffect(() => {
+        let active = true;
+        void fetchAdminQuestions(status, page).then((result) => {
+            if (!active) return;
+            // Başarılı yenileme hatayı silmez: 409 uyarısı liste yenilendikten sonra da görünür kalmalı.
+            if (result.ok) setData(result.data);
+            else setError(result.message);
+        });
+        return () => { active = false; };
+    }, [status, page, reloadKey]);
+
+    async function act(q: AdminQuestion, action: "answer" | "reject") {
+        const id = q.id;
+        if (busy !== null) return;
+        if (action === "reject" && !window.confirm("Bu soru mağazada görünmeyecek. Emin misiniz?")) return;
+        setBusy(id);
+        setError("");
+        const result = action === "answer"
+            ? await answerQuestion(id, (drafts[id] ?? q.answer ?? "").trim(), q.version)
+            : await rejectQuestion(id, q.version);
+        setBusy(null);
+        if (!result.ok) {
+            setError(result.message);
+            // Başka admin değiştirdiyse güncel hâli göster; yazılan taslak kaybolmaz.
+            if (result.status === 409) setReloadKey((k) => k + 1);
+            return;
+        }
+        setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
+        window.dispatchEvent(new Event(QUESTIONS_CHANGED_EVENT));
+        setReloadKey((k) => k + 1);
+    }
+
+    const totalPages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
+
+    return (
+        <>
+            <div className="page-heading">
+                <div>
+                    <div className="eyebrow">MÜŞTERİ HİZMETLERİ</div>
+                    <h1 className="page-title">Ürün soruları</h1>
+                    <p className="page-subtitle">Müşterilerin ürünlerle ilgili sorularını cevaplayın. Soru, siz cevaplayınca cevabıyla birlikte ürün sayfasında yayınlanır.</p>
+                </div>
+            </div>
+            <section className="surface surface-pad">
+                <div className="toolbar">
+                    <label className="field admin-returns-filter">
+                        <span className="field-label">Durum</span>
+                        <select className="select" value={status} onChange={(event) => { setStatus(event.target.value as QuestionStatus); setPage(0); setData(null); setError(""); }}>
+                            <option value="PENDING">Cevap bekleyenler</option>
+                            <option value="PUBLISHED">Yayında</option>
+                            <option value="REJECTED">Reddedilenler</option>
+                        </select>
+                    </label>
+                    {data && <span className="section-caption">{data.total} soru</span>}
+                </div>
+
+                {error && <p className="error-banner" role="alert">{error}</p>}
+                {!data ? <p className="section-caption">Yükleniyor…</p> : data.items.length === 0 ? (
+                    <p className="section-caption">Bu durumda soru yok.</p>
+                ) : (
+                    <ul className="question-list">
+                        {data.items.map((q) => {
+                            const draft = drafts[q.id] ?? q.answer ?? "";
+                            return (
+                                <li className="question-item" key={q.id} aria-label={`Soru #${q.id}`}>
+                                    <div className="toolbar">
+                                        <Link to={`/product/${q.productId}`} target="_blank" rel="noreferrer">{q.productName}</Link>
+                                        <span className={`badge ${STATUS_BADGE[q.status]}`}>{STATUS_LABEL[q.status]}</span>
+                                    </div>
+                                    <p className="question-text"><b>Soru:</b> {q.question}</p>
+                                    <p className="section-caption">
+                                        {q.askerName}{q.userId === null ? "" : ` (üye #${q.userId})`} · {formatDate(q.askedAt)}
+                                    </p>
+                                    <label className="field">
+                                        <span className="field-label">{q.status === "PUBLISHED" ? "Cevap (düzeltebilirsiniz)" : "Cevabınız"}</span>
+                                        <textarea className="textarea" value={draft} maxLength={ANSWER_MAX} disabled={busy === q.id}
+                                                  onChange={(event) => setDrafts((d) => ({ ...d, [q.id]: event.target.value }))} />
+                                    </label>
+                                    <div className="review-actions">
+                                        <button className="button button-primary" type="button" disabled={busy !== null || draft.trim().length < 2}
+                                                onClick={() => { void act(q, "answer"); }}>
+                                            {q.status === "PUBLISHED" ? "Cevabı güncelle" : "Cevapla ve yayınla"}
+                                        </button>
+                                        {q.status !== "REJECTED" && (
+                                            <button className="button button-quiet" type="button" disabled={busy !== null}
+                                                    onClick={() => { void act(q, "reject"); }}>
+                                                {q.status === "PUBLISHED" ? "Yayından kaldır" : "Reddet"}
+                                            </button>
+                                        )}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+
+                {data && totalPages > 1 && (
+                    <div className="review-actions">
+                        <button className="button button-quiet" type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Önceki</button>
+                        <span className="section-caption">{page + 1} / {totalPages}</span>
+                        <button className="button button-quiet" type="button" disabled={page + 1 >= totalPages} onClick={() => setPage(page + 1)}>Sonraki</button>
+                    </div>
+                )}
+            </section>
+        </>
+    );
+}
