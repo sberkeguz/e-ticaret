@@ -10,6 +10,7 @@ import com.sarikaya.e_ticaret.review.service.DisplayNames;
 import com.sarikaya.e_ticaret.review.service.ReviewProducts;
 import com.sarikaya.e_ticaret.shipment.messaging.SafeText;
 import com.sarikaya.e_ticaret.user.entity.User;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -86,14 +87,20 @@ public class ProductQuestionService {
         products.requireVisible(productId, isAdmin(user));
         String askerName = user == null ? GUEST_NAME
                 : DisplayNames.compute(user.getFirstName(), user.getLastName(), NameDisplay.MASKED).text();
-        Long id = jdbc.queryForObject("""
-                INSERT INTO product_questions (product_id, user_id, asker_name, question)
-                VALUES (:product, :user, :name, :question) RETURNING id""",
-                new MapSqlParameterSource()
-                        .addValue("product", productId)
-                        .addValue("user", user == null ? null : user.getId())
-                        .addValue("name", askerName)
-                        .addValue("question", question), Long.class);
+        Long id;
+        try {
+            id = jdbc.queryForObject("""
+                    INSERT INTO product_questions (product_id, user_id, asker_name, question)
+                    VALUES (:product, :user, :name, :question) RETURNING id""",
+                    new MapSqlParameterSource()
+                            .addValue("product", productId)
+                            .addValue("user", user == null ? null : user.getId())
+                            .addValue("name", askerName)
+                            .addValue("question", question), Long.class);
+        } catch (DataIntegrityViolationException e) {
+            // Ürün ya da hesap tam bu sırada silindi (yabancı anahtar): sunucu hatası değil.
+            throw new BadRequestException("Soru kaydedilemedi. Sayfayı yenileyip tekrar deneyin.");
+        }
         return new Asked(id, "PENDING");
     }
 

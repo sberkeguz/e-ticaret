@@ -20,6 +20,8 @@ export default function AdminQuestions() {
     const [error, setError] = useState("");
     const [drafts, setDrafts] = useState<Record<number, string>>({});
     const [busy, setBusy] = useState<number | null>(null);
+    /** 409 alınan sorular: yenilenen listede başka yöneticinin yaptığı değişiklik taslağın yanında gösterilir. */
+    const [conflicts, setConflicts] = useState<Record<number, true>>({});
 
     const [reloadKey, setReloadKey] = useState(0);
 
@@ -47,12 +49,21 @@ export default function AdminQuestions() {
         if (!result.ok) {
             setError(result.message);
             // Başka admin değiştirdiyse güncel hâli göster; yazılan taslak kaybolmaz.
-            if (result.status === 409) setReloadKey((k) => k + 1);
+            if (result.status === 409) {
+                setConflicts((c) => ({ ...c, [id]: true }));
+                setReloadKey((k) => k + 1);
+            }
             return;
         }
         setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
+        setConflicts((c) => { const next = { ...c }; delete next[id]; return next; });
         window.dispatchEvent(new Event(QUESTIONS_CHANGED_EVENT));
         setReloadKey((k) => k + 1);
+    }
+
+    function showServerVersion(id: number) {
+        setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
+        setConflicts((c) => { const next = { ...c }; delete next[id]; return next; });
     }
 
     const totalPages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
@@ -70,7 +81,7 @@ export default function AdminQuestions() {
                 <div className="toolbar">
                     <label className="field admin-returns-filter">
                         <span className="field-label">Durum</span>
-                        <select className="select" value={status} onChange={(event) => { setStatus(event.target.value as QuestionStatus); setPage(0); setData(null); setError(""); }}>
+                        <select className="select" value={status} onChange={(event) => { setStatus(event.target.value as QuestionStatus); setPage(0); setData(null); setError(""); setConflicts({}); }}>
                             <option value="PENDING">Cevap bekleyenler</option>
                             <option value="PUBLISHED">Yayında</option>
                             <option value="REJECTED">Reddedilenler</option>
@@ -96,6 +107,20 @@ export default function AdminQuestions() {
                                     <p className="section-caption">
                                         {q.askerName}{q.userId === null ? "" : ` (üye #${q.userId})`} · {formatDate(q.askedAt)}
                                     </p>
+                                    {conflicts[q.id] && (
+                                        <div className="error-banner" role="note" aria-label="Başka yöneticinin değişikliği">
+                                            <p><b>Başka bir yönetici bu soruyu değiştirdi.</b> Şu anki durum: {STATUS_LABEL[q.status]}.</p>
+                                            <p>Şu anki cevap: {q.answer ?? "(cevap yok)"}</p>
+                                            {drafts[q.id] !== undefined && (
+                                                <>
+                                                    <p>Aşağıdaki kutuda sizin taslağınız duruyor. Kaydetmeden önce karşılaştırın.</p>
+                                                    <button className="button button-quiet" type="button" onClick={() => showServerVersion(q.id)}>
+                                                        Taslağımı bırak, şu anki cevabı göster
+                                                    </button>
+                                                </>
+                                            )}
+                                        </div>
+                                    )}
                                     <label className="field">
                                         <span className="field-label">{q.status === "PUBLISHED" ? "Cevap (düzeltebilirsiniz)" : "Cevabınız"}</span>
                                         <textarea className="textarea" value={draft} maxLength={ANSWER_MAX} disabled={busy === q.id}

@@ -105,3 +105,24 @@ test("admin eski ekranla işlem yaparsa uyarı alır, liste yenilenir, ezme olma
     expect(state.questions.actions).toEqual([]);
     expect(state.unknown).toEqual([]);
 });
+
+test("409 sonrası diğer adminin cevabı taslağın yanında görünür, istenirse taslak bırakılır", async ({ page }) => {
+    const state = newState({ role: "ADMIN", username: "admin" });
+    state.questions.admin = [{ id: 6, productId: 1, productName: "Elma", userId: null, askerName: "Misafir", question: "Organik mi?",
+        answer: "Evet.", answeredAt: "2026-12-10T10:00:00Z", status: "PUBLISHED", askedAt: "2026-12-10T09:00:00Z", version: 1 }];
+    await mockBackend(page, state);
+    await page.goto("/admin/questions");
+    await page.getByLabel("Durum").selectOption("PUBLISHED");
+    const item = page.getByRole("listitem", { name: "Soru #6" });
+    await item.getByLabel("Cevap (düzeltebilirsiniz)").fill("Benim düzeltmem.");
+    Object.assign(state.questions.admin[0]!, { answer: "Diğer adminin düzeltmesi.", version: 2 });
+    await item.getByRole("button", { name: "Cevabı güncelle" }).click();
+    const note = item.getByRole("note", { name: "Başka yöneticinin değişikliği" });
+    await expect(note).toContainText("Diğer adminin düzeltmesi.");
+    await expect(item.getByLabel("Cevap (düzeltebilirsiniz)")).toHaveValue("Benim düzeltmem.");
+    await note.getByRole("button", { name: "Taslağımı bırak, şu anki cevabı göster" }).click();
+    await expect(item.getByLabel("Cevap (düzeltebilirsiniz)")).toHaveValue("Diğer adminin düzeltmesi.");
+    await expect(note).toBeHidden();
+    expect(state.questions.actions).toEqual([]);
+    expect(state.unknown).toEqual([]);
+});
