@@ -28,7 +28,7 @@ class ReviewSummarySchedulerTest {
 
     @BeforeEach
     void countRounds() {
-        when(power.requestsAllowed()).thenReturn(true);
+        when(power.summaryAllowed()).thenReturn(true);
         when(requester.requestDue()).thenAnswer(call -> rounds.incrementAndGet());
     }
 
@@ -55,14 +55,14 @@ class ReviewSummarySchedulerTest {
                 });
     }
 
-    /** Yönetici yapay zekâyı kapattıysa istek gitmez; açınca turlar kendiliğinden başlar. */
+    /** Özet düğmesi kapalıysa (ya da servis hazır değilse) istek gitmez; açınca turlar kendiliğinden başlar. */
     @Test
     void noRoundWhilePowerIsOff() {
-        when(power.requestsAllowed()).thenReturn(false);
+        when(power.summaryAllowed()).thenReturn(false);
         context.withPropertyValues("review-ai.enabled=true").run(c -> {
             Thread.sleep(200);
             assertEquals(0, rounds.get());
-            when(power.requestsAllowed()).thenReturn(true);
+            when(power.summaryAllowed()).thenReturn(true);
             for (int i = 0; i < 100 && rounds.get() < 1; i++) {
                 Thread.sleep(20);
             }

@@ -60,7 +60,7 @@ public final class ReviewAiTopology {
     public static final String QUESTION_CHECKED_TYPE = "QuestionChecked";
 
     /**
-     * Aç/kapat düğmesi ({@link ReviewAiPower}): istenen durum (backend → servis) ve servisin bildirdiği durum. Durum
+     * Servis aç/kapat ({@link ReviewAiPower}; backend hep "açık" ister, panel düğmesi yalnız özet): istenen durum (backend → servis) ve servisin bildirdiği durum. Durum
      * ayrı kuyruktadır: birkaç saniyede bir yinelenen bildirim, sınırlı olay kuyruğundaki sonuçları dışarı itmesin.
      */
     public static final String POWER_ROUTING_KEY = "commands.review-ai.power";

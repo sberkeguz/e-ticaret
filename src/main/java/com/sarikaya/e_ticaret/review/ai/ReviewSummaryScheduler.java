@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * Tur kendi iş parçacığında koşar: uygulamanın zamanlayıcısı tek iş parçacıklıdır ve ödeme işleri (outbox, broker
  * denetimi) onu paylaşır; yavaş ya da takılı bir tur onları bekletmez. Tur sürerken gelen zamanlama atlanır;
- * yönetici yapay zekâyı kapattıysa ({@link ReviewAiPower}) tur hiç başlamaz.
+ * özet düğmesi kapalıysa ya da servis hazır değilse ({@link ReviewAiPower#summaryAllowed}) tur hiç başlamaz.
  */
 @Component
 @ConditionalOnProperty(name = "review-ai.enabled", havingValue = "true")
@@ -41,7 +41,7 @@ public class ReviewSummaryScheduler {
     @Scheduled(fixedDelayString = "${review-ai.request-interval-ms:60000}",
             initialDelayString = "${review-ai.request-initial-delay-ms:60000}")
     public void round() {
-        if (!power.requestsAllowed() || !running.compareAndSet(false, true)) {
+        if (!power.summaryAllowed() || !running.compareAndSet(false, true)) {
             return;
         }
         try {

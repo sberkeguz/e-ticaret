@@ -26,20 +26,24 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Yorum yapay zekâsının aç/kapat düğmesi (sahip kararı 2026-12-11). İstenen durum yalnız bellektedir ve uygulama
- * her açılışta KAPALI başlar. İstenen durum {@link #SEND_EVERY} aralıkla servise tekrar gönderilir; kaybolan tek bir
- * mesaj ya da yeniden başlayan servis böylece kendiliğinden doğru duruma gelir. Servis kendi durumunu bildirir
- * ({@link ReviewAiStatusListener}); bildirim {@link #STALE_AFTER} boyunca gelmezse "yanıt vermiyor" sayılır.
+ * Yorum yapay zekâsı servisinin durumu ve özet yazarının aç/kapat düğmesi.
  * <p>
- * Düğme açık ve servis hazır değilken analiz ve özet isteği GÖNDERİLMEZ ({@link #requestsAllowed}): bekleyen yorum
- * veritabanında "analiz edilmedi" olarak durur, açılınca bir kez gönderilir.
+ * Sahip kararı 2026-12-16: "özet yazan ai hariç hepsi her zaman açık olsun, ai düğmesi sadece özet ai'ı için".
+ * Servis (analiz, ürün türü, soru denetimi) bu yüzden HEP açık istenir: "açık" komutu {@link #SEND_EVERY} aralıkla
+ * servise tekrar gönderilir; kaybolan tek bir mesaj ya da yeniden başlayan servis böylece kendiliğinden açılır.
+ * Servis kendi durumunu bildirir ({@link ReviewAiStatusListener}); bildirim {@link #STALE_AFTER} boyunca gelmezse
+ * "yanıt vermiyor" sayılır. Servis hazır değilken istek GÖNDERİLMEZ ({@link #requestsAllowed}): bekleyen yorum
+ * veritabanında "analiz edilmedi" olarak durur, servis açılınca bir kez gönderilir.
+ * <p>
+ * Admin düğmesi yalnız özet isteklerini açar/kapatır ({@link #summaryAllowed}). Düğmenin durumu yalnız bellektedir
+ * ve uygulama her açılışta KAPALI başlar. Kapatmak kuyruğa önceden girmiş özet isteklerini geri çekmez.
  * <p>
  * Gönderim kendi iş parçacığındadır (uygulamanın zamanlayıcısını ödeme işleri paylaşır). Tek sunucu varsayılır:
  * backend birden fazla kopyaya çıkarsa istenen durum ortak bir yerde tutulmalıdır.
  */
 @Component
 public class ReviewAiPower {
-    public enum State { DISABLED, OFF, STARTING, ON, STOPPING, ERROR, NO_RESPONSE }
+    public enum State { DISABLED, STARTING, ON, ERROR, NO_RESPONSE }
 
     /** Servisin bildirebileceği durumlar. */
     public enum Reported { OFF, STARTING, ON, STOPPING, ERROR }
@@ -57,7 +61,7 @@ public class ReviewAiPower {
     private final boolean enabled;
     private final Clock clock;
     private final Instant startedAt;
-    private volatile boolean wanted;
+    private volatile boolean summaryOn;
     private volatile Report last;
     private volatile boolean sendFailing;
     private ScheduledExecutorService sender;
@@ -96,16 +100,14 @@ public class ReviewAiPower {
         return enabled;
     }
 
-    public boolean wanted() {
-        return wanted;
+    /** Özet yazarı düğmesi açık mı. */
+    public boolean summaryOn() {
+        return summaryOn;
     }
 
-    /** İstenen durumu değiştirir ve beklemeden gönderir. */
-    public synchronized void set(boolean on) {
-        wanted = on;
-        if (sender != null) {
-            sender.execute(this::send);
-        }
+    /** Özet yazarı düğmesini değiştirir. Servisin kendisine dokunmaz (servis hep açık istenir). */
+    public void setSummary(boolean on) {
+        summaryOn = on;
     }
 
     void reported(Reported state) {
@@ -121,29 +123,29 @@ public class ReviewAiPower {
         if (report == null || report.at().plus(STALE_AFTER).isBefore(now)) {
             // Site yeni açıldıysa ilk bildirim henüz gelmemiş olabilir.
             boolean justStarted = report == null && !startedAt.plus(STALE_AFTER).isBefore(now);
-            return justStarted ? (wanted ? State.STARTING : State.OFF) : State.NO_RESPONSE;
-        }
-        if (wanted) {
-            return switch (report.state()) {
-                case ON -> State.ON;
-                case ERROR -> State.ERROR;
-                case OFF, STARTING, STOPPING -> State.STARTING;
-            };
+            return justStarted ? State.STARTING : State.NO_RESPONSE;
         }
         return switch (report.state()) {
-            case OFF, ERROR -> State.OFF;
-            case ON, STARTING, STOPPING -> State.STOPPING;
+            case ON -> State.ON;
+            case ERROR -> State.ERROR;
+            case OFF, STARTING, STOPPING -> State.STARTING;
         };
     }
 
-    /** Analiz ve özet isteği gönderilebilir mi. Düğme kurulu değilse (DISABLED) eski davranış: her zaman. */
+    /** Servise istek (analiz, ürün türü, soru) gönderilebilir mi. Düğme kurulu değilse (DISABLED): her zaman. */
     public boolean requestsAllowed() {
         State state = state();
         return state == State.DISABLED || state == State.ON;
     }
 
+    /** Özet isteği gönderilebilir mi: servis hazır ve düğme açık. Düğme kurulu değilse (DISABLED) eski davranış. */
+    public boolean summaryAllowed() {
+        State state = state();
+        return state == State.DISABLED || state == State.ON && summaryOn;
+    }
+
     void send() {
-        boolean on = wanted;
+        boolean on = true; // servis hep açık istenir; düğme yalnız özeti yönetir
         try {
             String id = UUID.randomUUID().toString();
             MessageProperties properties = new MessageProperties();

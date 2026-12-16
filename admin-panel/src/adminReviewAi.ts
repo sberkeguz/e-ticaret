@@ -22,8 +22,9 @@ export interface ReviewAnalysis {
 }
 
 /** Yapay zekânın aç/kapat durumu. DISABLED: bu kurulumda düğme yok. */
-export type ReviewAiState = "DISABLED" | "OFF" | "STARTING" | "ON" | "STOPPING" | "ERROR" | "NO_RESPONSE";
-export interface ReviewAiPower { state: ReviewAiState; wanted: boolean; pendingReviews: number }
+export type ReviewAiState = "DISABLED" | "STARTING" | "ON" | "ERROR" | "NO_RESPONSE";
+/** state: yapay zekâ servisinin durumu (hep açık istenir). summaryOn: özet yazarı düğmesi. */
+export interface ReviewAiPower { state: ReviewAiState; summaryOn: boolean; pendingReviews: number }
 
 export const fetchReviewAiPower = () => request<ReviewAiPower>("/api/admin/review-ai/power");
 export const setReviewAiPower = (on: boolean) => request<ReviewAiPower>("/api/admin/review-ai/power", {

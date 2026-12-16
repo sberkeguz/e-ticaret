@@ -22,42 +22,60 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
-/** Aç/kapat düğmesinin durum kuralları (RabbitMQ'suz). */
+/** Servis durumu ve özet düğmesi kuralları (RabbitMQ'suz). Sahip 2026-12-16: servis hep açık, düğme yalnız özet. */
 class ReviewAiPowerTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final MutableClock clock = new MutableClock();
     private final ReviewAiPower power = new ReviewAiPower(mock(RabbitTemplate.class), json, true, clock);
 
     @Test
-    void startsClosedAndSendsNothing() {
-        assertFalse(power.wanted());
-        assertEquals(State.OFF, power.state());
+    void startsWaitingForTheServiceWithSummaryOff() {
+        assertFalse(power.summaryOn());
+        assertEquals(State.STARTING, power.state());
         assertFalse(power.requestsAllowed());
+        assertFalse(power.summaryAllowed());
     }
 
     @Test
-    void withoutTheButtonRequestsGoAsBefore() {
+    void serviceRunsWithoutTheButtonButSummaryWaitsForIt() {
+        power.reported(Reported.ON);
+        assertTrue(power.requestsAllowed());
+        assertFalse(power.summaryAllowed());
+        power.setSummary(true);
+        assertTrue(power.summaryAllowed());
+        power.reported(Reported.ERROR);
+        assertFalse(power.summaryAllowed(), "servis hazır değilken özet de gitmez");
+        power.reported(Reported.ON);
+        power.setSummary(false);
+        assertTrue(power.requestsAllowed(), "özet kapanınca analiz sürer");
+        assertFalse(power.summaryAllowed());
+    }
+
+    @Test
+    void withoutTheButtonRequestsAndSummariesGoAsBefore() {
         ReviewAiPower off = new ReviewAiPower(mock(RabbitTemplate.class), json, false, clock);
         assertEquals(State.DISABLED, off.state());
         assertTrue(off.requestsAllowed());
+        assertTrue(off.summaryAllowed());
     }
 
     @ParameterizedTest
     @CsvSource({
             "true,  OFF, STARTING", "true,  STARTING, STARTING", "true,  ON, ON", "true,  STOPPING, STARTING",
             "true,  ERROR, ERROR",
-            "false, OFF, OFF", "false, STARTING, STOPPING", "false, ON, STOPPING", "false, STOPPING, STOPPING",
-            "false, ERROR, OFF"})
-    void stateComesFromWishAndReport(boolean wanted, Reported reported, State expected) {
-        power.set(wanted);
+            "false, OFF, STARTING", "false, STARTING, STARTING", "false, ON, ON", "false, STOPPING, STARTING",
+            "false, ERROR, ERROR"})
+    void stateComesFromTheReportOnlyNotFromTheSummaryButton(boolean summary, Reported reported, State expected) {
+        power.setSummary(summary);
         power.reported(reported);
         assertEquals(expected, power.state());
         assertEquals(expected == State.ON, power.requestsAllowed());
+        assertEquals(expected == State.ON && summary, power.summaryAllowed());
     }
 
     @Test
     void silentServiceIsShownAndGetsNoRequests() {
-        power.set(true);
+        power.setSummary(true);
         power.reported(Reported.ON);
         clock.now = clock.now.plus(ReviewAiPower.STALE_AFTER);
         assertEquals(State.ON, power.state());
@@ -77,7 +95,7 @@ class ReviewAiPowerTest {
     @Test
     void unknownReportsAreIgnored() {
         ReviewAiStatusListener listener = new ReviewAiStatusListener(power, json);
-        power.set(true);
+        power.setSummary(true);
         for (String body : new String[]{"", "{", "[]", "{\"type\":\"X\",\"version\":1,\"data\":{\"state\":\"ON\"}}",
                 "{\"type\":\"ReviewAiStatusReported\",\"version\":2,\"data\":{\"state\":\"ON\"}}",
                 "{\"type\":\"ReviewAiStatusReported\",\"version\":1,\"data\":{\"state\":\"YOK\"}}"}) {
