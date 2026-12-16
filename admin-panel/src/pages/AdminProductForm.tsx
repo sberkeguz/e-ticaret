@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import CategoryPicker from "../components/CategoryPicker";
+import ProductTypeField from "../components/ProductTypeField";
 import type { FormEvent } from "react";
 import type { Brand, CategoryResponse, ProductResponse } from "../types/api";
 
@@ -201,6 +202,7 @@ export default function AdminProductForm() {
                     </div>
                 </div>
             </form>
+            {isEditing && id && <ProductTypeField productId={id} />}
         </>
     );
 }

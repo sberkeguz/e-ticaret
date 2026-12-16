@@ -34,7 +34,7 @@ class ReviewAnalysisContractFilesTest {
 
     static Stream<String> names() {
         return Stream.of("review-analysis-requested", "review-topic-discovery-requested", "review-analyzed",
-                "review-analysis-failed", "review-topics-proposed");
+                "review-analysis-failed", "review-topics-proposed", "product-type-requested", "product-type-classified");
     }
 
     @ParameterizedTest
@@ -55,6 +55,17 @@ class ReviewAnalysisContractFilesTest {
                         new ReviewAnalysisRequested.Discover.Review(2, "Giyim", "b"))));
         assertEquals(List.of(), JsonSchemaSubset.validate(schema("review-topic-discovery-requested"),
                 JSON.valueToTree(discover)));
+    }
+
+    @Test
+    void urunTuruKomutuSemayaUyarVeOrnekOlayiBackendOkur() throws Exception {
+        var command = ProductTypeRequested.of(COMMAND_ID, Instant.parse("2026-12-16T03:15:30.123Z"),
+                new ProductTypeRequested.Data(16, "Arçelik 3 Kapılı Buzdolabı", "2026-12-16T09:15:30.123Z"));
+        assertEquals(List.of(), JsonSchemaSubset.validate(schema("product-type-requested"), JSON.valueToTree(command)));
+        byte[] body = java.nio.file.Files.readAllBytes(DIR.resolve("examples/product-type-classified.v1.json"));
+        var event = ProductTypeEvents.parse(JSON, body, ReviewAiTopology.PRODUCT_TYPE_CLASSIFIED_ROUTING_KEY, null, null);
+        assertEquals("beyaz eşya", event.type());
+        assertEquals(16, event.productId());
     }
 
     @Test

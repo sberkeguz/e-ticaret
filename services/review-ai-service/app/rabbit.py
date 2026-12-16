@@ -26,8 +26,8 @@ EXCHANGE = "reviews"
 class Consumer:
     queue = QUEUE
 
-    def __init__(self, url, models):
-        self.url, self.models = url, models
+    def __init__(self, url, models, types=None):
+        self.url, self.models, self.types = url, models, types
         self.stop = threading.Event()
         self.connected = threading.Event()
         self.conn = self.ch = None
@@ -67,6 +67,17 @@ class Consumer:
                 log.warning("analiz hatası (yorum %d): %s", d["reviewId"], type(e).__name__)
                 return [(m.failed(mid, d, "model_error"), m.FAILED_KEY)]
             return [(m.analyzed(mid, d, result, self.models.version), m.ANALYZED_KEY)]
+        if kind == m.PRODUCT_TYPE_TYPE:
+            if m.expired(d["expiresAt"]):
+                return []
+            if self.types is None:  # model kurulu değil: yanıt yok, backend süre dolunca yeniden sorar
+                return []
+            try:
+                label, confidence = self.types.classify(d["name"])
+            except Exception as e:  # noqa: BLE001 - model hatası süreci düşürmez; backend yeniden sorar
+                log.warning("ürün türü hatası (ürün %d): %s", d["productId"], type(e).__name__)
+                return []
+            return [(m.classified(mid, d, label, confidence, self.types.version), m.CLASSIFIED_KEY)]
         try:
             proposals = propose(self.models, d)
         except Exception as e:  # noqa: BLE001

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProductTypeRequested v1",
+  "description": "Komut: backend -> review-ai-service. Routing key commands.product-type.classify, kuyruk review-ai.analysis-requests. Ürün adından tür tahmini (adım 15). Kişisel veri yok.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "type",
+    "version",
+    "occurredAt",
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "description": "Rastgele UUID.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "type": {
+      "const": "ProductTypeRequested"
+    },
+    "version": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "productId",
+        "name",
+        "expiresAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "productId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "description": "Ürün adı; yanıt bu adla döner, ad değiştiyse backend yok sayar.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "expiresAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        }
+      }
+    }
+  },
+  "$id": "analysis/product-type-requested.v1.schema.json"
+}

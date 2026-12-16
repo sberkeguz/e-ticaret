@@ -11,6 +11,10 @@ DISCOVER_TYPE = "ReviewTopicDiscoveryRequested"
 ANALYZED_TYPE, ANALYZED_KEY = "ReviewAnalyzed", "review.analysis.completed"
 FAILED_TYPE, FAILED_KEY = "ReviewAnalysisFailed", "review.analysis.failed"
 PROPOSED_TYPE, PROPOSED_KEY = "ReviewTopicsProposed", "review.topics.proposed"
+# Ürün türü (adım 15): ürün adından tür tahmini. Komut analiz kuyruğuna gelir.
+PRODUCT_TYPE_TYPE = "ProductTypeRequested"
+CLASSIFIED_TYPE, CLASSIFIED_KEY = "ProductTypeClassified", "review.product-type.classified"
+MAX_PRODUCT_NAME = 150
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MD5_RE = re.compile(r"[0-9a-f]{32}")
@@ -45,7 +49,7 @@ def validate_command(body):
     """Komutu denetler; (tür, messageId, data) döner. Geçersizse InvalidCommand."""
     _require(isinstance(body, dict), "gövde nesne değil")
     t = body.get("type")
-    _require(t in (ANALYZE_TYPE, DISCOVER_TYPE), "tür bilinmiyor")
+    _require(t in (ANALYZE_TYPE, DISCOVER_TYPE, PRODUCT_TYPE_TYPE), "tür bilinmiyor")
     mid = body.get("messageId")
     _require(isinstance(mid, str) and UUID_RE.fullmatch(mid), "messageId")
     _require(body.get("version") == 1 and not isinstance(body.get("version"), bool), "sürüm 1 değil")
@@ -56,6 +60,10 @@ def validate_command(body):
         _require(isinstance(d.get("inputHash"), str) and MD5_RE.fullmatch(d["inputHash"]), "inputHash")
         _require(_pos_int(d.get("rating")) and d["rating"] <= 5, "rating")
         _require(isinstance(d.get("text"), str) and 1 <= len(d["text"]) <= 4000, "text")
+        _require(isinstance(d.get("expiresAt"), str), "expiresAt")
+    elif t == PRODUCT_TYPE_TYPE:
+        _require(_pos_int(d.get("productId")), "productId")
+        _require(isinstance(d.get("name"), str) and 1 <= len(d["name"]) <= MAX_PRODUCT_NAME, "name")
         _require(isinstance(d.get("expiresAt"), str), "expiresAt")
     else:
         _require(_pos_int(d.get("minClusterSize")), "minClusterSize")
@@ -101,3 +109,10 @@ def clean_label(text):
     """Serbest metni LABEL desenine uydurur (izin verilmeyen karakter atılır, boşluk sadeleşir, 60 karakter)."""
     t = re.sub(r"\s+", " ", _LABEL_ALLOWED.sub(" ", text)).strip(" /&'.,-")[:60].strip(" /&'.,-")
     return t if t and LABEL_RE.fullmatch(t) else None
+
+
+def classified(command_id, d, label, confidence, model_version):
+    """label: modelin emin olduğu tür etiketi, emin değilse None. confidence: en yüksek olasılık."""
+    return envelope(command_id, CLASSIFIED_TYPE, "classified", {
+        "productId": d["productId"], "name": d["name"], "type": label, "confidence": round(float(confidence), 6),
+        "modelVersion": model_version})

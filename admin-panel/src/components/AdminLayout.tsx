@@ -11,6 +11,7 @@ const navigation = [
     { to: "/admin", label: "Genel Bakış", icon: "⌂", end: true },
     { to: "/admin/products", label: "Ürünler", icon: "▦" },
     { to: "/admin/category", label: "Kategoriler", icon: "◈" },
+    { to: "/admin/product-types", label: "Ürün türleri", icon: "◇" },
     { to: "/admin/brand", label: "Markalar", icon: "✧" },
     { to: "/admin/orders", label: "Siparişler", icon: "▤" },
     { to: "/admin/returns", label: "İadeler", icon: "↺" },

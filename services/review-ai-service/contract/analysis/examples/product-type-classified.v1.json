@@ -1,0 +1,13 @@
+{
+  "messageId": "738211b5-b6a7-535f-ad3c-fb9318466c37",
+  "type": "ProductTypeClassified",
+  "version": 1,
+  "occurredAt": "2026-12-16T03:15:31.456Z",
+  "data": {
+    "productId": 16,
+    "name": "Arçelik 3 Kapılı Buzdolabı",
+    "type": "beyaz eşya",
+    "confidence": 0.993,
+    "modelVersion": "tur-v3"
+  }
+}
