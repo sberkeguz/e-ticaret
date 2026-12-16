@@ -20,6 +20,9 @@ public class QuestionUserCleanup {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void beforeUserDelete(long userId) {
+        // Kullanıcı satırını kilitle: aynı anda soru gönderen bir isteğin INSERT'ü (yabancı anahtar kilidi) önce
+        // biter, ardından aşağıdaki denetim o soruyu görüp 400 döner. Kilit olmasaydı silme FK'ya takılıp 500 dönerdi.
+        jdbc.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", userId);
         if (Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM product_questions WHERE user_id = ? OR answered_by = ?)",
                 Boolean.class, userId, userId))) {

@@ -12,9 +12,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 import java.util.HashSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +36,7 @@ class ProductQuestionApiTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private UserRepository users;
     @Autowired private ProductQuestionRateLimiter limiter;
+    @Autowired private PlatformTransactionManager txManager;
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;
@@ -215,6 +221,39 @@ class ProductQuestionApiTest {
         // Sorusu olmayan kullanıcı silinebilir (mevcut akış bozulmadı).
         long plain = data.user("Deniz", "Boş");
         assertEquals(204, api.delete("/api/admin/users/" + plain, otherAdmin).status());
+    }
+
+    @Test
+    void userDeleteWaitsForConcurrentQuestionAndReturns400() throws Exception {
+        long otherAdmin = data.user("Can", "Yönetici", "ADMIN");
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        // Üye soru gönderiyor: satır eklendi ama işlem henüz bitmedi.
+        CompletableFuture<Void> asking = CompletableFuture.runAsync(() -> new TransactionTemplate(txManager).executeWithoutResult(tx -> {
+            jdbc.update("INSERT INTO product_questions (product_id, user_id, asker_name, question) VALUES (?, ?, 'X.', ?)",
+                    product, member, Q);
+            inserted.countDown();
+            try {
+                assertTrue(commit.await(30, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        assertTrue(inserted.await(30, TimeUnit.SECONDS));
+        CompletableFuture<Response> deleting = CompletableFuture.supplyAsync(() -> {
+            try {
+                return api.delete("/api/admin/users/" + member, otherAdmin);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(500);
+        assertFalse(deleting.isDone(), "silme, süren soru işlemini beklemeli");
+        commit.countDown();
+        asking.get(30, TimeUnit.SECONDS);
+        Response r = deleting.get(30, TimeUnit.SECONDS);
+        assertEquals(400, r.status(), r.raw());
+        assertTrue(users.existsById(member));
     }
 
     @Test
