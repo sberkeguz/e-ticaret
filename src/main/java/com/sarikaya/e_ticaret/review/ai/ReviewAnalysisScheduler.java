@@ -30,22 +30,25 @@ public class ReviewAnalysisScheduler {
     private final AtomicBoolean running = new AtomicBoolean();
     private final ReviewAnalysisRequester requester;
     private final ProductTypeRequester productTypes;
+    private final QuestionCheckRequester questions;
     private final ReviewAiPower power;
 
     public ReviewAnalysisScheduler(ReviewAnalysisRequester requester, ProductTypeRequester productTypes,
-                                   ReviewAiPower power) {
+                                   QuestionCheckRequester questions, ReviewAiPower power) {
         this.requester = requester;
         this.productTypes = productTypes;
+        this.questions = questions;
         this.power = power;
     }
 
-    /** Analiz istekleri, ardından türü sorulmamış ürünler (aynı tur, aynı aç/kapat kuralı). */
+    /** Analiz istekleri, ardından türü sorulmamış ürünler ve bekleyen sorular (aynı tur, aynı aç/kapat kuralı). */
     @Scheduled(fixedDelayString = "${review-ai.analysis.interval-ms:30000}",
             initialDelayString = "${review-ai.analysis.initial-delay-ms:60000}")
     public void round() {
         submit(() -> {
             requester.requestDue();
             productTypes.requestDue();
+            questions.requestDue();
         });
     }
 

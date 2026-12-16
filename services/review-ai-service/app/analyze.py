@@ -109,6 +109,11 @@ class Models:
                 "offensiveScore": round(offensive, 6),
                 "offensive": offensive >= self.offensive_threshold}
 
+    def offensive_score(self, text):
+        """Yalnız küfür modeli (ürün sorusu için): (offensiveScore, offensive). Metin loglanmaz."""
+        score = float(self.offensive(**self._enc([text])).logits.softmax(-1)[0, 1])
+        return score, score >= self.offensive_threshold
+
     def embed(self, texts, batch=32):
         """Konu modelinin gövdesinden ortalama havuzlanmış, birim uzunluklu vektörler (konu keşfi için).
 

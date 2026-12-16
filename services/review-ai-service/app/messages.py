@@ -15,6 +15,10 @@ PROPOSED_TYPE, PROPOSED_KEY = "ReviewTopicsProposed", "review.topics.proposed"
 PRODUCT_TYPE_TYPE = "ProductTypeRequested"
 CLASSIFIED_TYPE, CLASSIFIED_KEY = "ProductTypeClassified", "review.product-type.classified"
 MAX_PRODUCT_NAME = 150
+# Soru denetimi: ürün sorusunda yalnız küfür modeli (kufur-berturk-v1). Komut analiz kuyruğuna gelir.
+QUESTION_CHECK_TYPE = "QuestionCheckRequested"
+QUESTION_CHECKED_TYPE, QUESTION_CHECKED_KEY = "QuestionChecked", "review.question.checked"
+MAX_QUESTION = 500
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MD5_RE = re.compile(r"[0-9a-f]{32}")
@@ -49,7 +53,7 @@ def validate_command(body):
     """Komutu denetler; (tür, messageId, data) döner. Geçersizse InvalidCommand."""
     _require(isinstance(body, dict), "gövde nesne değil")
     t = body.get("type")
-    _require(t in (ANALYZE_TYPE, DISCOVER_TYPE, PRODUCT_TYPE_TYPE), "tür bilinmiyor")
+    _require(t in (ANALYZE_TYPE, DISCOVER_TYPE, PRODUCT_TYPE_TYPE, QUESTION_CHECK_TYPE), "tür bilinmiyor")
     mid = body.get("messageId")
     _require(isinstance(mid, str) and UUID_RE.fullmatch(mid), "messageId")
     _require(body.get("version") == 1 and not isinstance(body.get("version"), bool), "sürüm 1 değil")
@@ -64,6 +68,10 @@ def validate_command(body):
     elif t == PRODUCT_TYPE_TYPE:
         _require(_pos_int(d.get("productId")), "productId")
         _require(isinstance(d.get("name"), str) and 1 <= len(d["name"]) <= MAX_PRODUCT_NAME, "name")
+        _require(isinstance(d.get("expiresAt"), str), "expiresAt")
+    elif t == QUESTION_CHECK_TYPE:
+        _require(_pos_int(d.get("questionId")), "questionId")
+        _require(isinstance(d.get("text"), str) and 1 <= len(d["text"]) <= MAX_QUESTION, "text")
         _require(isinstance(d.get("expiresAt"), str), "expiresAt")
     else:
         _require(_pos_int(d.get("minClusterSize")), "minClusterSize")
@@ -115,4 +123,11 @@ def classified(command_id, d, label, confidence, model_version):
     """label: modelin emin olduğu tür etiketi, emin değilse None. confidence: en yüksek olasılık."""
     return envelope(command_id, CLASSIFIED_TYPE, "classified", {
         "productId": d["productId"], "name": d["name"], "type": label, "confidence": round(float(confidence), 6),
+        "modelVersion": model_version})
+
+
+def question_checked(command_id, d, score, offensive, model_version):
+    """Soru metni olaya girmez; yalnız puan ve karar."""
+    return envelope(command_id, QUESTION_CHECKED_TYPE, "checked", {
+        "questionId": d["questionId"], "offensiveScore": round(float(score), 6), "offensive": bool(offensive),
         "modelVersion": model_version})

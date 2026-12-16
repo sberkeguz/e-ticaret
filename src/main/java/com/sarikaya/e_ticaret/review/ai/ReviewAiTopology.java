@@ -51,6 +51,15 @@ public final class ReviewAiTopology {
     public static final String PRODUCT_TYPE_CLASSIFIED_TYPE = "ProductTypeClassified";
 
     /**
+     * Soru denetimi: ürün sorusu yalnız küfür modeline sorulur. Komut analiz kuyruğuna gider, sonuç
+     * backend.review-ai-events'e "review.question.#" ile gelir. Sonuçta soru metni yoktur.
+     */
+    public static final String QUESTION_CHECK_ROUTING_KEY = "commands.question.check";
+    public static final String QUESTION_CHECK_TYPE = "QuestionCheckRequested";
+    public static final String QUESTION_CHECKED_ROUTING_KEY = "review.question.checked";
+    public static final String QUESTION_CHECKED_TYPE = "QuestionChecked";
+
+    /**
      * Aç/kapat düğmesi ({@link ReviewAiPower}): istenen durum (backend → servis) ve servisin bildirdiği durum. Durum
      * ayrı kuyruktadır: birkaç saniyede bir yinelenen bildirim, sınırlı olay kuyruğundaki sonuçları dışarı itmesin.
      */

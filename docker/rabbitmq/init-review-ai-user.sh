@@ -61,9 +61,11 @@
 #   Reddedilen (reject, requeue=false) komutu DLQ'ya broker taşır; review_ai'nin reviews.dlx'te izni gerekmez.
 #   Varsayılan exchange (amq.default) YOK: direct exchange'de konu izni çalışmadığından "" üzerindeki yazma
 #   izni her kuyruğa (ör. iyzico.charge-requests) mesaj bırakmaya izin verirdi.
-#   topic (reviews exchange'i)  write ^review\.(summary|analysis|topics|status|product-type)\.…$ (tam liste aşağıda)  read ^$
+#   topic (reviews exchange'i)  write ^review\.(summary|analysis|topics|status|product-type|question)\.…$ (tam liste aşağıda)  read ^$
 #   Ürün türü (adım 15): commands.product-type.classify → review-ai.analysis-requests;
 #   sonuç review.product-type.classified → backend.review-ai-events.
+#   Soru denetimi: commands.question.check → review-ai.analysis-requests; sonuç review.question.checked →
+#   backend.review-ai-events (sonuçta soru metni yok).
 #     → "commands.review-summary.generate" YAYINLAYAMAZ, başka olay türü uyduramaz.
 #   Şifre bağlantı adresinin (amqp://kullanıcı:şifre@...) içinde gider: yalnız harf, rakam, - ve _.
 set -eu
@@ -175,7 +177,7 @@ exchange reviews topic '{"alternate-exchange":"reviews.unrouted"}'
 # betik kullanıcıyı kurduktan sonra exchange'i görüp aynı kaydı yazar (bkz. init-app-users.sh'nin sonu).
 if exists "/users/$BACKEND_USER"; then
   call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
-    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover|review-ai\\.power|product-type\\.classify)$","read":"^$"}'
+    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover|review-ai\\.power|product-type\\.classify|question\\.check)$","read":"^$"}'
 else
   echo "rabbitmq-init-review-ai: $BACKEND_USER kullanicisi yok; reviews konu iznini init-app-users.sh yazar"
 fi
@@ -206,9 +208,11 @@ bind reviews.dlx review-ai.analysis-requests.dlq review-ai.analysis-requests.dlq
 bind reviews review-ai.analysis-requests commands.review-analysis.analyze
 bind reviews review-ai.analysis-requests commands.review-topics.discover
 bind reviews review-ai.analysis-requests commands.product-type.classify
+bind reviews review-ai.analysis-requests commands.question.check
 bind reviews backend.review-ai-events 'review.analysis.#'
 bind reviews backend.review-ai-events 'review.topics.#'
 bind reviews backend.review-ai-events 'review.product-type.#'
+bind reviews backend.review-ai-events 'review.question.#'
 bind reviews review-ai.power-requests commands.review-ai.power
 bind reviews backend.review-ai-status 'review.status.#'
 
@@ -217,6 +221,6 @@ call PUT "/users/$REVIEW_AI_USER" "{\"password\":\"$(esc "$REVIEW_AI_PASSWORD")\
 call PUT "/permissions/$VHOST/$REVIEW_AI_USER" \
   '{"configure":"^$","write":"^reviews$","read":"^review-ai\\.(summary|analysis|power)-requests$"}'
 call PUT "/topic-permissions/$VHOST/$REVIEW_AI_USER" \
-  '{"exchange":"reviews","write":"^review\\.(summary\\.(generated|failed)|analysis\\.(completed|failed)|topics\\.proposed|status\\.reported|product-type\\.classified)$","read":"^$"}'
+  '{"exchange":"reviews","write":"^review\\.(summary\\.(generated|failed)|analysis\\.(completed|failed)|topics\\.proposed|status\\.reported|product-type\\.classified|question\\.checked)$","read":"^$"}'
 
 echo "rabbitmq-init-review-ai: yorum yapay zeka kullanicisi, topolojisi ve izinleri hazir"

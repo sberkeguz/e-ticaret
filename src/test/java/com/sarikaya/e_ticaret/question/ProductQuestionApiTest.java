@@ -89,6 +89,28 @@ class ProductQuestionApiTest {
     }
 
     @Test
+    void wordFilterRejectsSevereSwearingAndLabelsTheRest() throws Exception {
+        // Ağır küfür (V39'da "amk" ağır): soru hemen reddedilir, admin kuyruğuna ve sayaca düşmez.
+        JsonNode severe = api.expect(ask(product, "Bu amk ürün kaç gram geliyor?", null), 201);
+        assertEquals("REJECTED", severe.get("status").asString());
+        assertEquals(0, api.expect(api.get("/api/admin/questions/pending-count", admin), 200).get("count").asLong());
+        JsonNode rejected = api.expect(api.get("/api/admin/questions?status=REJECTED", admin), 200);
+        assertEquals("PROFANITY_SEVERE", rejected.get("items").get(0).get("filterReasons").get(0).asString());
+
+        // Link: soru bekler, admin etiketi görür; temiz soru etiketsizdir.
+        JsonNode link = api.expect(ask(product, "Detaylar www.ornek-site.com adresinde mi yazıyor?", member), 201);
+        assertEquals("PENDING", link.get("status").asString());
+        api.expect(ask(product, Q, null), 201);
+        JsonNode pending = api.expect(api.get("/api/admin/questions?status=PENDING", admin), 200);
+        assertEquals(2, pending.get("total").asLong());
+        JsonNode first = pending.get("items").get(0);
+        assertEquals(link.get("id").asLong(), first.get("id").asLong());
+        assertEquals("LINK", first.get("filterReasons").get(0).asString());
+        assertTrue(first.get("offensiveScore").isNull());
+        assertEquals(0, pending.get("items").get(1).get("filterReasons").size());
+    }
+
+    @Test
     void guestQuestionIsHiddenUntilAdminAnswers() throws Exception {
         JsonNode asked = api.expect(ask(product, Q, null), 201);
         assertEquals("PENDING", asked.get("status").asString());

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-    ANSWER_MAX, type AdminQuestion, type AdminQuestionPage, type QuestionStatus, answerQuestion, fetchAdminQuestions, formatDate, rejectQuestion,
+    ANSWER_MAX, FILTER_REASON_LABEL, type AdminQuestion, type AdminQuestionPage, type QuestionStatus, answerQuestion, fetchAdminQuestions, formatDate,
+    rejectQuestion,
 } from "../questions";
 import { QUESTIONS_CHANGED_EVENT } from "../components/PendingQuestionsBadge";
 import "../reviews.css";
@@ -103,6 +104,13 @@ export default function AdminQuestions() {
                                         <Link to={`/product/${q.productId}`} target="_blank" rel="noreferrer">{q.productName}</Link>
                                         <span className={`badge ${STATUS_BADGE[q.status]}`}>{STATUS_LABEL[q.status]}</span>
                                     </div>
+                                    {q.filterReasons.length > 0 && (
+                                        <div className="toolbar" aria-label="Filtre etiketleri">
+                                            {q.filterReasons.map((r) => (
+                                                <span key={r} className="badge badge-red">{FILTER_REASON_LABEL[r] ?? r}</span>
+                                            ))}
+                                        </div>
+                                    )}
                                     <p className="question-text"><b>Soru:</b> {q.question}</p>
                                     <p className="section-caption">
                                         {q.askerName}{q.userId === null ? "" : ` (üye #${q.userId})`} · {formatDate(q.askedAt)}

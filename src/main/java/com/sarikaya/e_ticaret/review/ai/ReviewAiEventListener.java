@@ -32,14 +32,17 @@ public class ReviewAiEventListener {
     private final ReviewAiEventHandler handler;
     private final ReviewAnalysisHandler analysisHandler;
     private final ProductTypeHandler productTypeHandler;
+    private final QuestionCheckHandler questionHandler;
     private final MessageRetries retries;
     private final ObjectMapper json;
 
     public ReviewAiEventListener(ReviewAiEventHandler handler, ReviewAnalysisHandler analysisHandler,
-                                 ProductTypeHandler productTypeHandler, MessageRetries retries, ObjectMapper json) {
+                                 ProductTypeHandler productTypeHandler, QuestionCheckHandler questionHandler,
+                                 MessageRetries retries, ObjectMapper json) {
         this.handler = handler;
         this.analysisHandler = analysisHandler;
         this.productTypeHandler = productTypeHandler;
+        this.questionHandler = questionHandler;
         this.retries = retries;
         this.json = json;
     }
@@ -51,6 +54,12 @@ public class ReviewAiEventListener {
             // Ürün türü olayları (review.product-type.*) da aynı kuyruğa gelir.
             if (ProductTypeEvents.isProductTypeMessage(json, message.getBody(), properties.getReceivedRoutingKey())) {
                 productTypeHandler.handle(ProductTypeEvents.parse(json, message.getBody(),
+                        properties.getReceivedRoutingKey(), properties.getType(), properties.getMessageId()));
+                return;
+            }
+            // Soru denetimi olayları (review.question.*) da aynı kuyruğa gelir.
+            if (QuestionCheckEvents.isQuestionMessage(json, message.getBody(), properties.getReceivedRoutingKey())) {
+                questionHandler.handle(QuestionCheckEvents.parse(json, message.getBody(),
                         properties.getReceivedRoutingKey(), properties.getType(), properties.getMessageId()));
                 return;
             }

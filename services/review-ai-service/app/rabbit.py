@@ -19,6 +19,8 @@ from .discover import propose
 
 log = logging.getLogger(__name__)
 
+OFFENSIVE_VERSION = "kufur-v1"
+
 QUEUE = "review-ai.analysis-requests"
 EXCHANGE = "reviews"
 
@@ -78,6 +80,15 @@ class Consumer:
                 log.warning("ürün türü hatası (ürün %d): %s", d["productId"], type(e).__name__)
                 return []
             return [(m.classified(mid, d, label, confidence, self.types.version), m.CLASSIFIED_KEY)]
+        if kind == m.QUESTION_CHECK_TYPE:
+            if m.expired(d["expiresAt"]):
+                return []
+            try:
+                score, offensive = self.models.offensive_score(d["text"])
+            except Exception as e:  # noqa: BLE001 - model hatası süreci düşürmez; backend yeniden sorar
+                log.warning("soru denetimi hatası (soru %d): %s", d["questionId"], type(e).__name__)
+                return []
+            return [(m.question_checked(mid, d, score, offensive, OFFENSIVE_VERSION), m.QUESTION_CHECKED_KEY)]
         try:
             proposals = propose(self.models, d)
         except Exception as e:  # noqa: BLE001

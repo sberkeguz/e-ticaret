@@ -16,7 +16,7 @@ export default function ProductQuestions({ productId }: { productId: number }) {
     const [text, setText] = useState("");
     const [sending, setSending] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
-    const [sent, setSent] = useState(false);
+    const [sent, setSent] = useState<"PENDING" | "REJECTED" | null>(null);
 
     const [reloadKey, setReloadKey] = useState(0);
     const reload = () => setReloadKey((k) => k + 1);
@@ -48,7 +48,7 @@ export default function ProductQuestions({ productId }: { productId: number }) {
             return;
         }
         setText("");
-        setSent(true);
+        setSent(result.data.status === "REJECTED" ? "REJECTED" : "PENDING");
         reload();
     }
 
@@ -62,11 +62,12 @@ export default function ProductQuestions({ productId }: { productId: number }) {
                 <label className="field">
                     <span className="field-label">Bu ürünle ilgili sorunuzu yazın</span>
                     <textarea className="textarea" value={text} disabled={sending} maxLength={QUESTION_MAX + 50}
-                              onChange={(event) => { setText(event.target.value); setSent(false); }} />
+                              onChange={(event) => { setText(event.target.value); setSent(null); }} />
                 </label>
                 <div className="review-counter" aria-live="polite">{questionLength(text)} / {QUESTION_MAX}</div>
                 {formError && <p className="error-banner" role="alert">{formError}</p>}
-                {sent && <p className="section-caption" role="status">Sorunuz alındı. Mağaza cevapladığında burada yayınlanacak.</p>}
+                {sent === "PENDING" && <p className="section-caption" role="status">Sorunuz alındı. Mağaza cevapladığında burada yayınlanacak.</p>}
+                {sent === "REJECTED" && <p className="error-banner" role="status">Sorunuz uygun olmayan bir ifade içerdiği için yayınlanmayacak. Lütfen nazik bir dille yeniden sorun.</p>}
                 <div className="review-actions">
                     <button className="button button-primary" type="submit" disabled={sending}>
                         {sending ? "Gönderiliyor…" : "Soru sor"}
