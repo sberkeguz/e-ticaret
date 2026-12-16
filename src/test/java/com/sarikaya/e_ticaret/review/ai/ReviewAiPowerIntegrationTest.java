@@ -117,10 +117,10 @@ class ReviewAiPowerIntegrationTest {
             assertNull(service.basicGet("review-ai.analysis-requests", true));
             report(service, "ON");
             GetResponse[] request = new GetResponse[1];
-            waitFor(() -> (request[0] = get(service, "review-ai.analysis-requests")) != null);
+            waitFor(() -> (request[0] = reviewCommand(service)) != null);
             assertEquals(review, json.readTree(request[0].getBody()).get("data").get("reviewId").asLong());
             Thread.sleep(500);
-            assertNull(service.basicGet("review-ai.analysis-requests", true), "bekleyen yorum bir kez gönderilir");
+            assertNull(reviewCommand(service), "bekleyen yorum bir kez gönderilir");
             assertEquals("ON", api.expect(api.get(URL, admin), 200).get("state").asString());
 
             // Aynı isteği yinelemek yeni denetim kaydı açmaz; kapatınca yeni yorum beklemede kalır.
@@ -151,6 +151,17 @@ class ReviewAiPowerIntegrationTest {
         assertEquals("ReviewAiPowerRequested", body.get("type").asString());
         assertEquals(1, body.get("version").asInt());
         return body.get("data").get("on").asBoolean();
+    }
+
+    /** Analiz kuyruğundaki ilk yorum komutu; ürün türü komutlarını (adım 15, aynı kuyruk) atlar. */
+    private static GetResponse reviewCommand(Channel channel) {
+        GetResponse response;
+        while ((response = get(channel, "review-ai.analysis-requests")) != null) {
+            if (!ReviewAiTopology.PRODUCT_TYPE_REQUEST_ROUTING_KEY.equals(response.getEnvelope().getRoutingKey())) {
+                return response;
+            }
+        }
+        return null;
     }
 
     private static GetResponse get(Channel channel, String queue) {

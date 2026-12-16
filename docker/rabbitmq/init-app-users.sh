@@ -210,7 +210,7 @@ call PUT "/topic-permissions/$VHOST/$IYZICO_USER" \
 # olsun) kayıt mutlaka vardır. Exchange yoksa burada atlanır: yorum kurulumu düşse de ödeme kurulumu sürer.
 if exists "/exchanges/$VHOST/reviews"; then
   call PUT "/topic-permissions/$VHOST/$BACKEND_USER" \
-    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover|review-ai\\.power)$","read":"^$"}'
+    '{"exchange":"reviews","write":"^commands\\.(review-summary\\.generate|review-analysis\\.analyze|review-topics\\.discover|review-ai\\.power|product-type\\.classify)$","read":"^$"}'
 else
   echo "rabbitmq-init-apps: reviews exchange'i yok; backend'in reviews konu iznini init-review-ai-user.sh yazar"
 fi

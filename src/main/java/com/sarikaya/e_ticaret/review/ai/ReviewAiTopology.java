@@ -42,6 +42,15 @@ public final class ReviewAiTopology {
     public static final String TOPICS_PROPOSED_TYPE = "ReviewTopicsProposed";
 
     /**
+     * Ürün türü (adım 15): ürün adından tür tahmini. Komut analiz kuyruğuna gider (aynı model süreci), sonuç
+     * backend.review-ai-events'e "review.product-type.#" ile gelir.
+     */
+    public static final String PRODUCT_TYPE_REQUEST_ROUTING_KEY = "commands.product-type.classify";
+    public static final String PRODUCT_TYPE_REQUESTED_TYPE = "ProductTypeRequested";
+    public static final String PRODUCT_TYPE_CLASSIFIED_ROUTING_KEY = "review.product-type.classified";
+    public static final String PRODUCT_TYPE_CLASSIFIED_TYPE = "ProductTypeClassified";
+
+    /**
      * Aç/kapat düğmesi ({@link ReviewAiPower}): istenen durum (backend → servis) ve servisin bildirdiği durum. Durum
      * ayrı kuyruktadır: birkaç saniyede bir yinelenen bildirim, sınırlı olay kuyruğundaki sonuçları dışarı itmesin.
      */

@@ -10,6 +10,7 @@ import threading
 
 import torch
 
+from . import product_type
 from .analyze import Models
 from .health import serve
 from .rabbit import Consumer, SummaryConsumer
@@ -22,7 +23,8 @@ def main():
     state = {"consumer": None}
     serve(lambda: state["consumer"] is not None and state["consumer"].connected.is_set(),
           int(os.environ.get("HEALTH_PORT", "8083")))
-    consumer = Consumer(url, Models(os.environ.get("MODEL_DIR", "/models")))
+    model_dir = os.environ.get("MODEL_DIR", "/models")
+    consumer = Consumer(url, Models(model_dir), product_type.load(model_dir))
     state["consumer"] = consumer
 
     summary, writer, log = None, None, logging.getLogger(__name__)

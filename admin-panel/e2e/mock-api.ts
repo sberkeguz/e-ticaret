@@ -5,6 +5,7 @@ import type {
 import { handleReviewRoute, newReviewMock, type ReviewMock } from "./mock-reviews";
 import { handleReturnRoute, newReturnsMock, type ReturnsMock } from "./mock-returns";
 import { handleQuestionRoute, newQuestionsMock, type QuestionsMock } from "./mock-questions";
+import { handleProductTypeRoute, newProductTypesMock, type ProductTypesMock } from "./mock-product-types";
 
 /** Sahte backend'in vereceği tek cevap. `body` metinse JSON olmayan (HTML) cevap gider. */
 export interface MockAnswer { status: number; body: unknown }
@@ -55,6 +56,8 @@ export interface MockState {
     returns: ReturnsMock;
     /** Soru-cevap (e2e/mock-questions.ts). */
     questions: QuestionsMock;
+    /** Ürün türleri (e2e/mock-product-types.ts). */
+    productTypes: ProductTypesMock;
     /** Misafir: tarayıcıda oturum yok, yenileme reddedilir; POST /api/auth/login oturumu açar. */
     guest: boolean;
     /** Oturum düşmüş: tarayıcı girişli sanır ama yenileme reddedilir (yeniden giriş gerekir). */
@@ -134,6 +137,7 @@ export function newState(overrides: Partial<MockState> = {}): MockState {
         reviews: newReviewMock(),
         returns: newReturnsMock(),
         questions: newQuestionsMock(),
+        productTypes: newProductTypesMock(),
         guest: false,
         refreshFails: false,
         tokenExpired: false,
@@ -416,6 +420,7 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
         }
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
         if (await handleQuestionRoute(route, state.questions, { method, path, body, guest: !hasToken })) return;
+        if (await handleProductTypeRoute(route, state.productTypes, { method, path, body })) return;
         if (await handleReturnRoute(route, state.returns, { method, path, url, body }, (id, guest) => {
             const found = state.orders.find((item) => item.id === id);
             if (!found) return undefined;

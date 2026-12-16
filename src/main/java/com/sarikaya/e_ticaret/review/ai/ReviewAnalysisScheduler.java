@@ -29,17 +29,24 @@ public class ReviewAnalysisScheduler {
             Thread.ofPlatform().name("review-analysis").daemon(true).factory());
     private final AtomicBoolean running = new AtomicBoolean();
     private final ReviewAnalysisRequester requester;
+    private final ProductTypeRequester productTypes;
     private final ReviewAiPower power;
 
-    public ReviewAnalysisScheduler(ReviewAnalysisRequester requester, ReviewAiPower power) {
+    public ReviewAnalysisScheduler(ReviewAnalysisRequester requester, ProductTypeRequester productTypes,
+                                   ReviewAiPower power) {
         this.requester = requester;
+        this.productTypes = productTypes;
         this.power = power;
     }
 
+    /** Analiz istekleri, ardından türü sorulmamış ürünler (aynı tur, aynı aç/kapat kuralı). */
     @Scheduled(fixedDelayString = "${review-ai.analysis.interval-ms:30000}",
             initialDelayString = "${review-ai.analysis.initial-delay-ms:60000}")
     public void round() {
-        submit(requester::requestDue);
+        submit(() -> {
+            requester.requestDue();
+            productTypes.requestDue();
+        });
     }
 
     @Scheduled(cron = "${review-ai.analysis.discovery-cron:0 30 4 * * *}")

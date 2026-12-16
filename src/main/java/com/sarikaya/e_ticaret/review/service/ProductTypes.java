@@ -15,12 +15,13 @@ import java.util.Set;
 /**
  * Ürün türü (sahip kararı 2026-12-11): yorum konularının ürüne uyup uymadığını anlamak için.
  * <p>
- * Tür hiçbir yerde saklanmaz; ürünün kategori adlarından (üst kategoriler dahil) her istekte hesaplanır. Aynı sözlük
+ * Sıra (adım 15, bkz. Claude outputs/urun-turu-baglama-tasarim-2026-12-16.md): admin'in ürüne seçtiği tür >
+ * kategoriler (üst kategoriler dahil; her kategori için admin seçimi, yoksa adından sözlükle) > yapay zekânın ürün
+ * adından tahmini > belirsiz (boş küme). Kategori türü saklanmaz, her istekte hesaplanır. Aynı sözlük
  * konuların {@code product_types} yazısına da uygulanır (ör. "telefon, elektronik" → elektronik). Sözlükte
  * olmayan ad tür vermez: türü bilinmeyen ürün ve türü bilinmeyen konu "genel" sayılır, yani hiçbir şey gizlenmez ve
  * hiçbir yorum işaretlenmez (yanlış gizlemektense göstermek).
  * <p>
- * Sonra: ürün adından tür bulan model (bkz. Claude outputs/urun-turu-plani-2026-12-11.md) ve admin seçimi.
  */
 @Component
 public class ProductTypes {
@@ -50,12 +51,39 @@ public class ProductTypes {
             List.of("saglik", "ilac saglik medikal"),
             List.of("alet", "alet hirdavat yedek")));
 
-    private static final String TYPES_SQL = """
+    /** Türün nereden geldiği. NONE: tür bilinmiyor ("Türü belirsiz"). */
+    public enum Source { ADMIN, CATEGORY, AI, NONE }
+
+    /** Ürünün türü ve kaynağı. confidence yalnızca AI'da dolu. */
+    public record Resolution(Set<String> types, Source source, Float confidence) {
+    }
+
+    /** Admin panelinde seçilebilen 16 tür: anahtar (saklanan değer) ve görünen ad. */
+    public record TypeOption(String key, String label) {
+    }
+
+    public static final List<TypeOption> OPTIONS = List.of(
+            new TypeOption("gida", "Gıda"), new TypeOption("elektronik", "Elektronik"),
+            new TypeOption("beyaz esya", "Beyaz eşya"), new TypeOption("giyim", "Giyim"),
+            new TypeOption("ayakkabi", "Ayakkabı"), new TypeOption("canta/aksesuar", "Çanta / aksesuar"),
+            new TypeOption("kozmetik", "Kozmetik"), new TypeOption("temizlik", "Temizlik"),
+            new TypeOption("ev", "Ev"), new TypeOption("mobilya", "Mobilya"), new TypeOption("kitap", "Kitap"),
+            new TypeOption("kirtasiye", "Kırtasiye"), new TypeOption("oyuncak", "Oyuncak / oyun"),
+            new TypeOption("bebek", "Bebek"), new TypeOption("saglik", "Sağlık"),
+            new TypeOption("alet", "Alet / yedek parça"));
+
+    private static final Set<String> KEYS = OPTIONS.stream().map(TypeOption::key)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+
+    private static final String PRODUCT_SQL = """
+            SELECT product_type, product_type_source, product_type_confidence FROM products WHERE id = :productId""";
+
+    private static final String CATEGORIES_SQL = """
             WITH RECURSIVE cats(id) AS (
                 SELECT category_id FROM product_categories WHERE product_id = :productId
                 UNION
                 SELECT cp.parent_id FROM category_parents cp JOIN cats ON cats.id = cp.category_id)
-            SELECT c.name FROM categories c JOIN cats ON cats.id = c.id""";
+            SELECT c.name, c.product_type FROM categories c JOIN cats ON cats.id = c.id""";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -63,12 +91,43 @@ public class ProductTypes {
         this.jdbc = jdbc;
     }
 
-    /** Ürünün türleri (kategorileri ve üst kategorilerinden). Boşsa tür bilinmiyor. */
+    /** Ürünün türleri. Boşsa tür bilinmiyor (hiçbir konu gizlenmez, hiçbir yorum işaretlenmez). */
     public Set<String> ofProduct(long productId) {
-        Set<String> types = new LinkedHashSet<>();
-        jdbc.queryForList(TYPES_SQL, new MapSqlParameterSource("productId", productId), String.class)
-                .forEach(name -> types.addAll(of(name)));
-        return types;
+        return resolve(productId).types();
+    }
+
+    /** Türü sırayla bulur: admin > kategori > yapay zekâ > belirsiz. Ürün yoksa NONE. */
+    public Resolution resolve(long productId) {
+        MapSqlParameterSource params = new MapSqlParameterSource("productId", productId);
+        List<Map<String, Object>> rows = jdbc.queryForList(PRODUCT_SQL, params);
+        Map<String, Object> product = rows.isEmpty() ? Map.of() : rows.get(0);
+        String own = (String) product.get("product_type");
+        String source = (String) product.get("product_type_source");
+        if ("ADMIN".equals(source) && own != null) {
+            return new Resolution(Set.of(own), Source.ADMIN, null);
+        }
+        Set<String> fromCategories = new LinkedHashSet<>();
+        for (Map<String, Object> c : jdbc.queryForList(CATEGORIES_SQL, params)) {
+            String chosen = (String) c.get("product_type");
+            if (chosen != null) {
+                fromCategories.add(chosen);
+            } else {
+                fromCategories.addAll(of((String) c.get("name")));
+            }
+        }
+        if (!fromCategories.isEmpty()) {
+            return new Resolution(Set.copyOf(fromCategories), Source.CATEGORY, null);
+        }
+        if ("AI".equals(source) && own != null) {
+            Number confidence = (Number) product.get("product_type_confidence");
+            return new Resolution(Set.of(own), Source.AI, confidence == null ? null : confidence.floatValue());
+        }
+        return new Resolution(Set.of(), Source.NONE, null);
+    }
+
+    /** Admin'in seçebileceği bir tür anahtarı mı. */
+    public static boolean isKey(String key) {
+        return key != null && KEYS.contains(key);
     }
 
     /** Bir ad ya da virgüllü liste için türler. "ev tekstili" → ev; "çocuk kitabı" → kitap; bilinmeyen → boş. */

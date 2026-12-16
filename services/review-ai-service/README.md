@@ -272,6 +272,19 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 - Backend tarafı `review-ai.analysis.enabled=true` ile açılır (varsayılan kapalı).
 - Testler: `python -m unittest` (model ve RabbitMQ gerekmez). Gerçek model testleri için `REVIEW_AI_TEST_MODELS=<model klasörü>`.
 
+## Ürün türü (v1, adım 15)
+
+- Komut `ProductTypeRequested` (`commands.product-type.classify`, analiz kuyruğuna gelir) `{productId, name, expiresAt}`;
+  olay `ProductTypeClassified` (`review.product-type.classified`) `{productId, name, type, confidence, modelVersion}`.
+  Şemalar `contract/analysis/product-type-*.v1.schema.json`.
+- Model `MODEL_DIR/tur-berturk-v3` (eğitim `ai-egitim/kod/tur_egit.py`; 15 tür, girdi ürün adı, 48 token). Birime
+  elle kopyalanır. `esik.json` "esik" (0,98) altındaki tahminde `type: null` gider: backend türü boş bırakır, ürün
+  "Türü belirsiz" listesinde kalır.
+- Model klasörü yoksa servis yine açılır; tür istekleri yanıtsız ack edilir, backend 6 saat sonra yeniden sorar.
+- Backend admin seçimini hiçbir zaman ezmez; yanıttaki ad ürünün şimdiki adı değilse yanıtı yok sayar.
+- Ürün adı loglanmaz. Testler: `python -m unittest tests.test_product_type` (gerçek model:
+  `REVIEW_AI_TEST_MODELS=<klasör>`), backend'de `ProductType*Test`.
+
 ## Özet yazarı: OpenRouter ya da Claude (geçici)
 
 Kendi özet modelimiz hazır olana kadar özeti dış bir model yazar (`app/summarize.py`, `SummaryConsumer`).
