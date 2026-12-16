@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { PendingReviewsBadge } from "./reviews";
 import PendingReturnsBadge from "./PendingReturnsBadge";
 import ReviewAiBar from "./ReviewAiBar";
+import PendingQuestionsBadge from "./PendingQuestionsBadge";
 
 const navigation = [
     { to: "/admin", label: "Genel Bakış", icon: "⌂", end: true },
@@ -15,6 +16,7 @@ const navigation = [
     { to: "/admin/returns", label: "İadeler", icon: "↺" },
     { to: "/admin/users", label: "Kullanıcılar", icon: "♙" },
     { to: "/admin/reviews", label: "Yorumlar", icon: "✎" },
+    { to: "/admin/questions", label: "Sorular", icon: "?" },
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
@@ -52,6 +54,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                             {item.label}
                             {item.to === "/admin/reviews" && <PendingReviewsBadge />}
                             {item.to === "/admin/returns" && <PendingReturnsBadge />}
+                            {item.to === "/admin/questions" && <PendingQuestionsBadge />}
                         </NavLink>
                     ))}
                 </nav>

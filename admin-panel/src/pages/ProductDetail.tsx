@@ -9,6 +9,7 @@ import StoreHeader from "../components/StoreHeader";
 import StoreProduct from "../components/StoreProduct";
 import FavoriteButton from "../components/FavoriteButton";
 import { ReviewSection, ReviewSummaryLine } from "../components/reviews";
+import ProductQuestions from "../components/ProductQuestions";
 import { stockLabel } from "../stockLabel";
 
 const money = (value: number | string | null | undefined): string => Number(value || 0).toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
@@ -152,6 +153,7 @@ export default function ProductDetail() {
                         </div>
                     </section>
                     <ReviewSection productId={product.id} />
+                    <ProductQuestions key={product.id} productId={product.id} />
                     {similar.length > 0 && (
                         <section style={{ marginTop: 28 }}>
                             <h2 className="section-title">Benzer ürünler</h2>

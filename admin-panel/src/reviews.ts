@@ -120,7 +120,7 @@ async function failure(response: Response, messages: Record<string, string>): Pr
  * okuma isteğinde sayfa misafir olarak kalır; yazma isteğini (gönder, sil, oy) kullanıcı başlattığı için
  * giriş sayfasına gidilir, girişten sonra aynı ürünün değerlendirmelerine dönülür (?next=...#reviews).
  */
-export async function request<T>(path: string, options: RequestInit = {}, messages: Record<string, string> = CODE_MESSAGES): Promise<ApiResult<T>> {
+export async function request<T>(path: string, options: RequestInit = {}, messages: Record<string, string> = CODE_MESSAGES, returnHash = "reviews"): Promise<ApiResult<T>> {
     try {
         const response = await apiFetch(path, options);
         if (!response.ok) return await failure(response, messages);
@@ -128,7 +128,7 @@ export async function request<T>(path: string, options: RequestInit = {}, messag
         return { ok: true, data: data as T };
     } catch (error) {
         if (error instanceof SessionEndedError) {
-            if ((options.method ?? "GET").toUpperCase() !== "GET") window.location.href = loginPath(`${currentPath()}#reviews`);
+            if ((options.method ?? "GET").toUpperCase() !== "GET") window.location.href = loginPath(`${currentPath()}#${returnHash}`);
             return { ok: false, status: 401, code: null, message: statusMessage(401) };
         }
         return { ok: false, status: 0, code: null, message: TEXTS.network };

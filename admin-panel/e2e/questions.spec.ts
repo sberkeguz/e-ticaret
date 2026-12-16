@@ -1,0 +1,107 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mockBackend, newState, trackConsoleErrors } from "./mock-api";
+
+/** Soru-cevap: misafir/üye soru sorar (cevaplanana kadar görünmez), admin cevaplar ve soru yayınlanır. */
+
+const section = (page: Page) => page.getByRole("region", { name: /Soru & Cevap/ });
+
+test("misafir soru sorar: soru görünmez, teşekkür mesajı çıkar; yayındaki sorular cevabıyla görünür", async ({ page }) => {
+    const errors = trackConsoleErrors(page);
+    const state = newState({ guest: true });
+    state.questions.published = [{ id: 1, question: "Kaç gramdır?", askerName: "Misafir", askedAt: "2026-12-01T09:00:00Z",
+        answer: "500 gramdır.", answeredAt: "2026-12-02T09:00:00Z" }];
+    await mockBackend(page, state);
+
+    await page.goto("/product/1");
+    await expect(section(page)).toContainText("Soru & Cevap (1)");
+    await expect(section(page)).toContainText("Kaç gramdır?");
+    await expect(section(page)).toContainText("500 gramdır.");
+
+    const box = section(page).getByLabel("Bu ürünle ilgili sorunuzu yazın");
+    await box.fill("kısa");
+    await section(page).getByRole("button", { name: "Soru sor" }).click();
+    await expect(section(page)).toContainText("Soru en az 10, en çok 500 karakter olmalı.");
+    expect(state.questions.asked).toEqual([]);
+
+    await box.fill("  Kutusu kaç santimdir acaba?  ");
+    await section(page).getByRole("button", { name: "Soru sor" }).click();
+    await expect(section(page)).toContainText("Sorunuz alındı. Mağaza cevapladığında burada yayınlanacak.");
+    expect(state.questions.asked).toEqual(["Kutusu kaç santimdir acaba?"]);
+    await expect(box).toHaveValue("");
+    // Misafir sorusu cevaplanmadan görünmez; misafirin "Sorularınız" listesi yok.
+    await expect(section(page)).not.toContainText("Kutusu kaç santimdir");
+    expect(state.guestRequestsWithToken).toEqual([]);
+    expect(state.unknown).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test("çok fazla soru: hız sınırı mesajı gösterilir", async ({ page }) => {
+    const state = newState({ guest: true });
+    state.questions.nextAskError = { status: 429, code: "RATE_LIMITED" };
+    await mockBackend(page, state);
+    await page.goto("/product/1");
+    await section(page).getByLabel("Bu ürünle ilgili sorunuzu yazın").fill("Bu ürün su geçirir mi?");
+    await section(page).getByRole("button", { name: "Soru sor" }).click();
+    await expect(section(page)).toContainText("Çok fazla soru gönderdiniz. Lütfen bir saat sonra tekrar deneyin.");
+});
+
+test("üye kendi bekleyen sorusunu görür", async ({ page }) => {
+    const state = newState();
+    await mockBackend(page, state);
+    await page.goto("/product/1");
+    await section(page).getByLabel("Bu ürünle ilgili sorunuzu yazın").fill("Rengi fotoğraftaki gibi mi?");
+    await section(page).getByRole("button", { name: "Soru sor" }).click();
+    await expect(section(page)).toContainText("Sorularınız");
+    await expect(section(page)).toContainText("Rengi fotoğraftaki gibi mi?");
+    await expect(section(page)).toContainText("Cevap bekleniyor");
+    expect(state.unknown).toEqual([]);
+});
+
+test("admin bekleyen soruyu cevaplar: soru yayına geçer, rozet düşer; başka soruyu reddeder", async ({ page }) => {
+    const errors = trackConsoleErrors(page);
+    const state = newState({ role: "ADMIN", username: "admin" });
+    const base = { productId: 1, productName: "Elma", userId: null, askerName: "Misafir", answer: null, answeredAt: null,
+        status: "PENDING" as const, askedAt: "2026-12-10T09:00:00Z", version: 0 };
+    state.questions.admin = [{ ...base, id: 5, question: "Organik mi?" }, { ...base, id: 6, question: "Spam spam spam spam" }];
+    await mockBackend(page, state);
+
+    await page.goto("/admin/questions");
+    await expect(page.getByRole("heading", { level: 1, name: "Ürün soruları" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Sorular/ })).toContainText("2");
+
+    const first = page.getByRole("listitem", { name: "Soru #5" });
+    await expect(first.getByRole("button", { name: "Cevapla ve yayınla" })).toBeDisabled();
+    await first.getByLabel("Cevabınız").fill("Evet, organik sertifikalıdır.");
+    await first.getByRole("button", { name: "Cevapla ve yayınla" }).click();
+    await expect(page.getByRole("listitem", { name: "Soru #5" })).toHaveCount(0);
+    expect(state.questions.published.map((q) => q.answer)).toEqual(["Evet, organik sertifikalıdır."]);
+    await expect(page.getByRole("link", { name: /Sorular/ })).toContainText("1");
+
+    page.once("dialog", (dialog) => { void dialog.accept(); });
+    await page.getByRole("listitem", { name: "Soru #6" }).getByRole("button", { name: "Reddet" }).click();
+    await expect(page.getByText("Bu durumda soru yok.")).toBeVisible();
+    expect(state.questions.admin.find((q) => q.id === 6)?.status).toBe("REJECTED");
+
+    await page.getByLabel("Durum").selectOption("PUBLISHED");
+    await expect(page.getByRole("listitem", { name: "Soru #5" }).getByRole("button", { name: "Cevabı güncelle" })).toBeVisible();
+    expect(state.unknown).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test("admin eski ekranla işlem yaparsa uyarı alır, liste yenilenir, ezme olmaz", async ({ page }) => {
+    const state = newState({ role: "ADMIN", username: "admin" });
+    state.questions.admin = [{ id: 5, productId: 1, productName: "Elma", userId: null, askerName: "Misafir", question: "Organik mi?",
+        answer: null, answeredAt: null, status: "PENDING", askedAt: "2026-12-10T09:00:00Z", version: 0 }];
+    await mockBackend(page, state);
+    await page.goto("/admin/questions");
+    const item = page.getByRole("listitem", { name: "Soru #5" });
+    await item.getByLabel("Cevabınız").fill("Benim cevabım.");
+    // Bu arada başka bir admin cevapladı (sürüm arttı).
+    Object.assign(state.questions.admin[0]!, { status: "PUBLISHED", answer: "Diğer adminin cevabı.", version: 1 });
+    await item.getByRole("button", { name: "Cevapla ve yayınla" }).click();
+    await expect(page.getByRole("alert")).toContainText("başka bir yönetici tarafından değiştirildi");
+    await expect(page.getByText("Bu durumda soru yok.")).toBeVisible();
+    expect(state.questions.admin[0]!.answer).toBe("Diğer adminin cevabı.");
+    expect(state.questions.actions).toEqual([]);
+    expect(state.unknown).toEqual([]);
+});

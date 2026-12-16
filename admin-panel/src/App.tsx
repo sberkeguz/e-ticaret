@@ -22,6 +22,7 @@ const AdminProducts = lazy(() => import("./pages/AdminProducts"));
 const AdminProductForm = lazy(() => import("./pages/AdminProductForm"));
 const AdminLayout = lazy(() => import("./components/AdminLayout"));
 const AdminReviews = lazy(() => import("./pages/AdminReviews"));
+const AdminQuestions = lazy(() => import("./pages/AdminQuestions"));
 const AdminReturns = lazy(() => import("./pages/AdminReturns"));
 
 export default function App() {
@@ -105,6 +106,7 @@ export default function App() {
             />
 
             <Route path="/admin/reviews" element={<ProtectedRoute allowedRole="ADMIN"><AdminLayout><AdminReviews /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/questions" element={<ProtectedRoute allowedRole="ADMIN"><AdminLayout><AdminQuestions /></AdminLayout></ProtectedRoute>} />
             <Route path="/admin/returns" element={<ProtectedRoute allowedRole="ADMIN"><AdminLayout><AdminReturns /></AdminLayout></ProtectedRoute>} />
 
             {/* Mağaza vitrini ve ürün detayı misafire de açık; girişli işlemler giriş sayfasına yönlendirir. */}
