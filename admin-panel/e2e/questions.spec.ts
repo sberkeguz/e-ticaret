@@ -61,7 +61,8 @@ test("admin bekleyen soruyu cevaplar: soru yayına geçer, rozet düşer; başka
     const errors = trackConsoleErrors(page);
     const state = newState({ role: "ADMIN", username: "admin" });
     const base = { productId: 1, productName: "Elma", userId: null, askerName: "Misafir", answer: null, answeredAt: null,
-        status: "PENDING" as const, askedAt: "2026-12-10T09:00:00Z", version: 0 };
+        status: "PENDING" as const, askedAt: "2026-12-10T09:00:00Z", version: 0,
+        filterReasons: [] as string[], offensiveScore: null };
     state.questions.admin = [{ ...base, id: 5, question: "Organik mi?" }, { ...base, id: 6, question: "Spam spam spam spam" }];
     await mockBackend(page, state);
 
@@ -91,7 +92,8 @@ test("admin bekleyen soruyu cevaplar: soru yayına geçer, rozet düşer; başka
 test("admin eski ekranla işlem yaparsa uyarı alır, liste yenilenir, ezme olmaz", async ({ page }) => {
     const state = newState({ role: "ADMIN", username: "admin" });
     state.questions.admin = [{ id: 5, productId: 1, productName: "Elma", userId: null, askerName: "Misafir", question: "Organik mi?",
-        answer: null, answeredAt: null, status: "PENDING", askedAt: "2026-12-10T09:00:00Z", version: 0 }];
+        answer: null, answeredAt: null, status: "PENDING", askedAt: "2026-12-10T09:00:00Z", version: 0,
+        filterReasons: [] as string[], offensiveScore: null }];
     await mockBackend(page, state);
     await page.goto("/admin/questions");
     const item = page.getByRole("listitem", { name: "Soru #5" });
@@ -109,7 +111,8 @@ test("admin eski ekranla işlem yaparsa uyarı alır, liste yenilenir, ezme olma
 test("409 sonrası diğer adminin cevabı taslağın yanında görünür, istenirse taslak bırakılır", async ({ page }) => {
     const state = newState({ role: "ADMIN", username: "admin" });
     state.questions.admin = [{ id: 6, productId: 1, productName: "Elma", userId: null, askerName: "Misafir", question: "Organik mi?",
-        answer: "Evet.", answeredAt: "2026-12-10T10:00:00Z", status: "PUBLISHED", askedAt: "2026-12-10T09:00:00Z", version: 1 }];
+        answer: "Evet.", answeredAt: "2026-12-10T10:00:00Z", status: "PUBLISHED", askedAt: "2026-12-10T09:00:00Z", version: 1,
+        filterReasons: [] as string[], offensiveScore: null }];
     await mockBackend(page, state);
     await page.goto("/admin/questions");
     await page.getByLabel("Durum").selectOption("PUBLISHED");
@@ -125,4 +128,32 @@ test("409 sonrası diğer adminin cevabı taslağın yanında görünür, isteni
     await expect(note).toBeHidden();
     expect(state.questions.actions).toEqual([]);
     expect(state.unknown).toEqual([]);
+});
+
+test("ağır küfürlü soru: müşteriye uyarı çıkar; admin listesinde filtre etiketleri görünür", async ({ page }) => {
+    const errors = trackConsoleErrors(page);
+    const state = newState({ guest: true });
+    state.questions.nextAskFilter = { status: "REJECTED", reasons: ["PROFANITY_SEVERE"] };
+    await mockBackend(page, state);
+    await page.goto("/product/1");
+    await section(page).getByLabel("Bu ürünle ilgili sorunuzu yazın").fill("Kaba bir soru metni burada yazıyor");
+    await section(page).getByRole("button", { name: "Soru sor" }).click();
+    await expect(section(page).getByRole("status")).toContainText("uygun olmayan bir ifade içerdiği için yayınlanmayacak");
+    await expect(section(page)).not.toContainText("Sorunuz alındı");
+    expect(errors).toEqual([]);
+});
+
+test("admin bekleyen soruda kelime filtresi ve yapay zekâ etiketlerini görür", async ({ page }) => {
+    const state = newState({ role: "ADMIN", username: "admin" });
+    state.questions.admin = [{ id: 9, productId: 1, productName: "Elma", userId: null, askerName: "Misafir", answer: null,
+        answeredAt: null, status: "PENDING", askedAt: "2026-12-10T09:00:00Z", version: 0, question: "Detay www.ornek.com da mı?",
+        filterReasons: ["AI_OFFENSIVE", "LINK"], offensiveScore: 0.97 }, { id: 10, productId: 1, productName: "Elma",
+        userId: null, askerName: "Misafir", answer: null, answeredAt: null, status: "PENDING", askedAt: "2026-12-10T10:00:00Z",
+        version: 0, question: "Temiz bir soru metni burada", filterReasons: [], offensiveScore: 0.01 }];
+    await mockBackend(page, state);
+    await page.goto("/admin/questions");
+    const flagged = page.getByRole("listitem", { name: "Soru #9" });
+    await expect(flagged.getByLabel("Filtre etiketleri")).toContainText("Yapay zekâ: kötü dil");
+    await expect(flagged.getByLabel("Filtre etiketleri")).toContainText("Link");
+    await expect(page.getByRole("listitem", { name: "Soru #10" }).getByLabel("Filtre etiketleri")).toHaveCount(0);
 });

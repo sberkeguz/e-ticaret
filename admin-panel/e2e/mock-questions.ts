@@ -13,10 +13,12 @@ export interface QuestionsMock {
     nextId: number;
     /** Gelen admin işlemleri (gönderilen sürümle). */
     actions: { id: number; action: string; version: number }[];
+    /** Sıradaki soruya kelime filtresinin vereceği sonuç (ör. ağır küfür → REJECTED); bir kez kullanılır. */
+    nextAskFilter: { status: "PENDING" | "REJECTED"; reasons: string[] } | null;
 }
 
 export const newQuestionsMock = (overrides: Partial<QuestionsMock> = {}): QuestionsMock => ({
-    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], ...overrides,
+    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], nextAskFilter: null, ...overrides,
 });
 
 const json = (route: Route, body: unknown, status = 200) =>
@@ -43,10 +45,13 @@ export async function handleQuestionRoute(route: Route, mock: QuestionsMock, { m
             mock.asked.push(question);
             const id = mock.nextId++;
             const now = new Date().toISOString();
-            if (!guest) mock.mine.unshift({ id, question, askedAt: now, status: "PENDING" });
+            const filter = mock.nextAskFilter ?? { status: "PENDING" as const, reasons: [] };
+            mock.nextAskFilter = null;
+            if (!guest) mock.mine.unshift({ id, question, askedAt: now, status: filter.status });
             mock.admin.push({ id, productId, productName: `Ürün ${productId}`, userId: guest ? null : 7, askerName: guest ? "Misafir" : "A*** Y****",
-                question, answer: null, status: "PENDING", askedAt: now, answeredAt: null, version: 0 });
-            await json(route, { id, status: "PENDING" }, 201);
+                question, answer: null, status: filter.status, askedAt: now, answeredAt: null, version: 0,
+                filterReasons: filter.reasons, offensiveScore: null });
+            await json(route, { id, status: filter.status }, 201);
             return true;
         }
     }

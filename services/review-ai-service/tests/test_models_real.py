@@ -53,6 +53,15 @@ class RealModelTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(self.m.analyze(2, text)["offensive"])
 
+    def test_question_offensive_score_matches_analysis(self):
+        # Ürün sorusu yolu (yalnız küfür modeli) yorum analizindeki puanla aynı sonucu verir.
+        for text, bad in (("Bu ürün kaç gramdır, kutusunda ne var?", False),
+                          ("Mal herif satıcı, sorularıma neden cevap vermiyorsun?", True)):
+            with self.subTest(text=text):
+                score, offensive = self.m.offensive_score(text)
+                self.assertEqual(offensive, bad)
+                self.assertAlmostEqual(score, self.m.analyze(3, text)["offensiveScore"], places=5)
+
     def test_three_stars_plain_text_not_flagged(self):
         for text in ("Fena değil, fiyatına göre idare eder.", "Ortalama bir ürün, ne iyi ne kötü."):
             with self.subTest(text=text):

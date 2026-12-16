@@ -285,6 +285,17 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 - Ürün adı loglanmaz. Testler: `python -m unittest tests.test_product_type` (gerçek model:
   `REVIEW_AI_TEST_MODELS=<klasör>`), backend'de `ProductType*Test`.
 
+## Soru denetimi (v1)
+
+- Komut `QuestionCheckRequested` (`commands.question.check`, analiz kuyruğuna gelir) `{questionId, text, expiresAt}`;
+  olay `QuestionChecked` (`review.question.checked`) `{questionId, offensiveScore, offensive, modelVersion}`. Olayda
+  soru metni yoktur. Şemalar `contract/analysis/question-*.v1.schema.json`.
+- Yalnız küfür modeli (`kufur-berturk-v1`, yorumla aynı eşik) çalışır. Model hatası ya da süresi geçmiş komut → yanıt
+  yok, ack; backend 6 saat sonra yeniden sorar.
+- Backend yalnız bekleyen soruları sorar ve aç/kapat düğmesine uyar. `offensive: true` gelirse soruya AI_OFFENSIVE
+  etiketi eklenir; soru reddedilmez, kararı admin verir. Ağır küfür zaten kelime filtresinde (backend) reddedilir.
+- Soru metni loglanmaz. Testler: `python -m unittest tests.test_question_check`, backend'de `QuestionCheck*Test`.
+
 ## Özet yazarı: OpenRouter ya da Claude (geçici)
 
 Kendi özet modelimiz hazır olana kadar özeti dış bir model yazar (`app/summarize.py`, `SummaryConsumer`).

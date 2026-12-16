@@ -68,7 +68,7 @@ class ProductTypeEventsTest {
         ReviewAiEventHandler summaries = mock(ReviewAiEventHandler.class);
         ReviewAnalysisHandler analysis = mock(ReviewAnalysisHandler.class);
         ProductTypeHandler types = mock(ProductTypeHandler.class);
-        ReviewAiEventListener listener = new ReviewAiEventListener(summaries, analysis, types,
+        ReviewAiEventListener listener = new ReviewAiEventListener(summaries, analysis, types, mock(QuestionCheckHandler.class),
                 new MessageRetries(mock(RabbitTemplate.class)), JSON);
         MessageProperties props = new MessageProperties();
         props.setReceivedRoutingKey(KEY);

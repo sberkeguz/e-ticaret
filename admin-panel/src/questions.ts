@@ -17,7 +17,22 @@ export interface AdminQuestion {
     question: string; answer: string | null; status: QuestionStatus; askedAt: string; answeredAt: string | null;
     /** İyimser kilit: işlem isteği bu sürümü taşır; başka admin değiştirdiyse 409 QUESTION_CHANGED. */
     version: number;
+    /** Kelime filtresi ve yapay zekâ etiketleri (yalnızca admine). PROFANITY_SEVERE: otomatik reddedildi. */
+    filterReasons: string[];
+    /** Küfür yapay zekâsının puanı (0..1); henüz sorulmadıysa null. */
+    offensiveScore: number | null;
 }
+
+/** Soru etiketlerinin admin ekranındaki adları (yorum filtresiyle aynı nedenler). */
+export const FILTER_REASON_LABEL: Record<string, string> = {
+    PROFANITY_SEVERE: "Ağır küfür (otomatik reddedildi)",
+    PROFANITY: "Küfür",
+    LINK: "Link",
+    CONTACT: "İletişim bilgisi",
+    REPEATED_CHARS: "Tekrarlı harf",
+    ALL_CAPS: "Tamamı büyük harf",
+    AI_OFFENSIVE: "Yapay zekâ: kötü dil",
+};
 export interface AdminQuestionPage { items: AdminQuestion[]; total: number; page: number; size: number }
 
 const MESSAGES: Record<string, string> = {

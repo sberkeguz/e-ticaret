@@ -5,6 +5,8 @@ import com.sarikaya.e_ticaret.exception.BadRequestException;
 import com.sarikaya.e_ticaret.exception.ResourceNotFoundException;
 import com.sarikaya.e_ticaret.review.ReviewException;
 import com.sarikaya.e_ticaret.review.entity.NameDisplay;
+import com.sarikaya.e_ticaret.review.filter.FilterReason;
+import com.sarikaya.e_ticaret.review.filter.ReviewContentFilter;
 import com.sarikaya.e_ticaret.review.filter.TextNormalizer;
 import com.sarikaya.e_ticaret.review.service.DisplayNames;
 import com.sarikaya.e_ticaret.review.service.ReviewProducts;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,11 @@ import java.util.Set;
  * Ürün soru-cevap. Herkes (misafir dahil) soru sorar; soru PENDING başlar ve mağazada görünmez. Admin cevap
  * yazınca PUBLISHED olur ve cevabıyla birlikte görünür. Admin reddederse (ya da yayındakini kaldırırsa)
  * REJECTED olur. Satırlar silinmez.
+ * <p>
+ * Soru yorumlarla aynı kelime filtresinden geçer: ağır küfür soruyu hemen REJECTED yapar (admin görmez), diğer
+ * bulgular {@code filter_reasons} etiketi olur. Bekleyen sorular küfür yapay zekâsına da sorulur
+ * ({@link com.sarikaya.e_ticaret.review.ai.QuestionCheckRequester}); kötü bulursa AI_OFFENSIVE etiketi eklenir.
+ * Etiketler yalnızca admine gösterilir, otomatik ret yalnızca ağır küfürdedir.
  * <p>
  * Admin işlemleri aynı transaction'da AdminAudit'e yazılır; ayrıntıda soru/cevap metni yoktur (yorum
  * moderasyonuyla aynı kural).
@@ -41,11 +49,14 @@ public class ProductQuestionService {
     private final NamedParameterJdbcTemplate jdbc;
     private final ReviewProducts products;
     private final AdminAudit audit;
+    private final ReviewContentFilter filter;
 
-    public ProductQuestionService(NamedParameterJdbcTemplate jdbc, ReviewProducts products, AdminAudit audit) {
+    public ProductQuestionService(NamedParameterJdbcTemplate jdbc, ReviewProducts products, AdminAudit audit,
+                                  ReviewContentFilter filter) {
         this.jdbc = jdbc;
         this.products = products;
         this.audit = audit;
+        this.filter = filter;
     }
 
     // ---- mağaza ----
@@ -87,21 +98,38 @@ public class ProductQuestionService {
         products.requireVisible(productId, isAdmin(user));
         String askerName = user == null ? GUEST_NAME
                 : DisplayNames.compute(user.getFirstName(), user.getLastName(), NameDisplay.MASKED).text();
+        Set<FilterReason> reasons = filter.check(question);
+        String status = reasons.contains(FilterReason.PROFANITY_SEVERE) ? "REJECTED" : "PENDING";
         Long id;
         try {
             id = jdbc.queryForObject("""
-                    INSERT INTO product_questions (product_id, user_id, asker_name, question)
-                    VALUES (:product, :user, :name, :question) RETURNING id""",
+                    INSERT INTO product_questions (product_id, user_id, asker_name, question, status, filter_reasons)
+                    VALUES (:product, :user, :name, :question, :status, :reasons) RETURNING id""",
                     new MapSqlParameterSource()
                             .addValue("product", productId)
                             .addValue("user", user == null ? null : user.getId())
                             .addValue("name", askerName)
-                            .addValue("question", question), Long.class);
+                            .addValue("question", question)
+                            .addValue("status", status)
+                            .addValue("reasons", joinReasons(reasons)), Long.class);
         } catch (DataIntegrityViolationException e) {
             // Ürün ya da hesap tam bu sırada silindi (yabancı anahtar): sunucu hatası değil.
             throw new BadRequestException("Soru kaydedilemedi. Sayfayı yenileyip tekrar deneyin.");
         }
-        return new Asked(id, "PENDING");
+        return new Asked(id, status);
+    }
+
+    /** FilterReason adları, sıralı ve virgülle; boşsa null. */
+    public static String joinReasons(java.util.Collection<String> names) {
+        return names.isEmpty() ? null : String.join(",", new java.util.TreeSet<>(names));
+    }
+
+    private static String joinReasons(Set<FilterReason> reasons) {
+        return joinReasons(reasons.stream().map(Enum::name).toList());
+    }
+
+    public static List<String> splitReasons(String reasons) {
+        return reasons == null || reasons.isBlank() ? List.of() : Arrays.asList(reasons.split(","));
     }
 
     @Transactional(readOnly = true)
@@ -133,10 +161,13 @@ public class ProductQuestionService {
 
     // ---- admin ----
 
-    /** Admin görünümü: üye ise kullanıcı numarası da vardır (misafirde null). */
+    /**
+     * Admin görünümü: üye ise kullanıcı numarası da vardır (misafirde null). filterReasons: kelime filtresi ve
+     * yapay zekâ etiketleri (FilterReason adları); offensiveScore: yapay zekânın küfür puanı (sorulmadıysa null).
+     */
     public record AdminQuestion(long id, long productId, String productName, Long userId, String askerName,
                                 String question, String answer, String status, Instant askedAt,
-                                Instant answeredAt, int version) {
+                                Instant answeredAt, int version, List<String> filterReasons, Float offensiveScore) {
     }
 
     public record AdminQuestionPage(List<AdminQuestion> items, long total, int page, int size) {
@@ -158,14 +189,15 @@ public class ProductQuestionService {
         String order = st.equals("PENDING") ? "q.created_at ASC, q.id ASC" : "q.created_at DESC, q.id DESC";
         List<AdminQuestion> items = jdbc.query("""
                 SELECT q.id, q.product_id, p.name AS product_name, q.user_id, q.asker_name, q.question, q.answer,
-                       q.status, q.created_at, q.answered_at, q.version
+                       q.status, q.created_at, q.answered_at, q.version, q.filter_reasons, q.offensive_score
                   FROM product_questions q JOIN products p ON p.id = q.product_id
                  WHERE q.status = :status ORDER BY %s LIMIT :limit OFFSET :offset""".formatted(order), params,
                 (rs, i) -> new AdminQuestion(rs.getLong("id"), rs.getLong("product_id"), rs.getString("product_name"),
                         (Long) rs.getObject("user_id", Long.class), rs.getString("asker_name"),
                         rs.getString("question"), rs.getString("answer"), rs.getString("status"),
                         instant(rs.getObject("created_at", OffsetDateTime.class)),
-                        instant(rs.getObject("answered_at", OffsetDateTime.class)), rs.getInt("version")));
+                        instant(rs.getObject("answered_at", OffsetDateTime.class)), rs.getInt("version"),
+                        splitReasons(rs.getString("filter_reasons")), rs.getObject("offensive_score", Float.class)));
         return new AdminQuestionPage(items, total == null ? 0 : total, p, s);
     }
 
@@ -231,14 +263,15 @@ public class ProductQuestionService {
     private AdminQuestion adminOne(long questionId) {
         return jdbc.queryForObject("""
                 SELECT q.id, q.product_id, p.name AS product_name, q.user_id, q.asker_name, q.question, q.answer,
-                       q.status, q.created_at, q.answered_at, q.version
+                       q.status, q.created_at, q.answered_at, q.version, q.filter_reasons, q.offensive_score
                   FROM product_questions q JOIN products p ON p.id = q.product_id WHERE q.id = :id""",
                 new MapSqlParameterSource("id", questionId),
                 (rs, i) -> new AdminQuestion(rs.getLong("id"), rs.getLong("product_id"), rs.getString("product_name"),
                         (Long) rs.getObject("user_id", Long.class), rs.getString("asker_name"),
                         rs.getString("question"), rs.getString("answer"), rs.getString("status"),
                         instant(rs.getObject("created_at", OffsetDateTime.class)),
-                        instant(rs.getObject("answered_at", OffsetDateTime.class)), rs.getInt("version")));
+                        instant(rs.getObject("answered_at", OffsetDateTime.class)), rs.getInt("version"),
+                        splitReasons(rs.getString("filter_reasons")), rs.getObject("offensive_score", Float.class)));
     }
 
     private void audit(User admin, String action, long questionId, Locked old, String newStatus) {

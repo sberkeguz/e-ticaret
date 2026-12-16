@@ -1,0 +1,11 @@
+{
+  "messageId": "6f1c2a9e-3b7d-4c1e-9a55-0d2f7b8e4c10",
+  "type": "QuestionCheckRequested",
+  "version": 1,
+  "occurredAt": "2026-12-16T03:15:30.123Z",
+  "data": {
+    "questionId": 7,
+    "text": "Bu ürün kaç gramdır, paketi büyük mü?",
+    "expiresAt": "2026-12-16T09:15:30.123Z"
+  }
+}

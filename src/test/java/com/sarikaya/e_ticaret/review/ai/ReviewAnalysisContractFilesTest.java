@@ -34,7 +34,8 @@ class ReviewAnalysisContractFilesTest {
 
     static Stream<String> names() {
         return Stream.of("review-analysis-requested", "review-topic-discovery-requested", "review-analyzed",
-                "review-analysis-failed", "review-topics-proposed", "product-type-requested", "product-type-classified");
+                "review-analysis-failed", "review-topics-proposed", "product-type-requested", "product-type-classified",
+                "question-check-requested", "question-checked");
     }
 
     @ParameterizedTest
@@ -66,6 +67,17 @@ class ReviewAnalysisContractFilesTest {
         var event = ProductTypeEvents.parse(JSON, body, ReviewAiTopology.PRODUCT_TYPE_CLASSIFIED_ROUTING_KEY, null, null);
         assertEquals("beyaz eşya", event.type());
         assertEquals(16, event.productId());
+    }
+
+    @Test
+    void soruDenetimiKomutuSemayaUyarVeOrnekOlayiBackendOkur() throws Exception {
+        var command = QuestionCheckRequested.of(COMMAND_ID, Instant.parse("2026-12-16T03:15:30.123Z"),
+                new QuestionCheckRequested.Data(7, "Bu ürün kaç gramdır, paketi büyük mü?", "2026-12-16T09:15:30.123Z"));
+        assertEquals(List.of(), JsonSchemaSubset.validate(schema("question-check-requested"), JSON.valueToTree(command)));
+        byte[] body = java.nio.file.Files.readAllBytes(DIR.resolve("examples/question-checked.v1.json"));
+        var event = QuestionCheckEvents.parse(JSON, body, ReviewAiTopology.QUESTION_CHECKED_ROUTING_KEY, null, null);
+        assertEquals(7, event.questionId());
+        assertFalse(event.offensive());
     }
 
     @Test

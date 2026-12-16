@@ -153,11 +153,13 @@ class ReviewAiPowerIntegrationTest {
         return body.get("data").get("on").asBoolean();
     }
 
-    /** Analiz kuyruğundaki ilk yorum komutu; ürün türü komutlarını (adım 15, aynı kuyruk) atlar. */
+    /** Analiz kuyruğundaki ilk yorum komutu; aynı kuyruğa gelen ürün türü ve soru denetimi komutlarını atlar. */
     private static GetResponse reviewCommand(Channel channel) {
         GetResponse response;
         while ((response = get(channel, "review-ai.analysis-requests")) != null) {
-            if (!ReviewAiTopology.PRODUCT_TYPE_REQUEST_ROUTING_KEY.equals(response.getEnvelope().getRoutingKey())) {
+            String key = response.getEnvelope().getRoutingKey();
+            if (!ReviewAiTopology.PRODUCT_TYPE_REQUEST_ROUTING_KEY.equals(key)
+                    && !ReviewAiTopology.QUESTION_CHECK_ROUTING_KEY.equals(key)) {
                 return response;
             }
         }

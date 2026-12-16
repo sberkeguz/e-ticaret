@@ -1,0 +1,12 @@
+{
+  "messageId": "7c41a604-cf2c-5674-81c5-eed7761dbf28",
+  "type": "QuestionChecked",
+  "version": 1,
+  "occurredAt": "2026-12-16T03:15:31.456Z",
+  "data": {
+    "questionId": 7,
+    "offensiveScore": 0.004,
+    "offensive": false,
+    "modelVersion": "kufur-v1"
+  }
+}
