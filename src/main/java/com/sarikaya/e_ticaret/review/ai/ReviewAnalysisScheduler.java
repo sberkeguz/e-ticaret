@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Analiz ve konu keşfi turlarını zamanlar. Yalnız review-ai.analysis.enabled=true iken kurulur (varsayılan kapalı:
  * servis analiz modelleriyle kurulmadan istek kuyruğa birikmesin). Kapalıyken yorumlar sayılmaya devam eder;
  * açılınca bekleyen yorumlar ilk turlarda gönderilir. Turlar kendi iş parçacığında koşar (özet zamanlayıcısıyla aynı
- * gerekçe: uygulamanın tek zamanlayıcı iş parçacığını ödeme işleri paylaşır). Yönetici yapay zekâyı kapattıysa
- * ({@link ReviewAiPower}) tur atlanır.
+ * gerekçe: uygulamanın tek zamanlayıcı iş parçacığını ödeme işleri paylaşır). Servis hazır değilse
+ * ({@link ReviewAiPower#requestsAllowed}) tur atlanır; özet düğmesi bu turları etkilemez.
  */
 @Component
 @ConditionalOnProperty(name = "review-ai.analysis.enabled", havingValue = "true")
@@ -41,7 +41,7 @@ public class ReviewAnalysisScheduler {
         this.power = power;
     }
 
-    /** Analiz istekleri, ardından türü sorulmamış ürünler ve bekleyen sorular (aynı tur, aynı aç/kapat kuralı). */
+    /** Analiz istekleri, ardından türü sorulmamış ürünler ve bekleyen sorular (aynı tur; servis hazır değilse hiçbiri gitmez). */
     @Scheduled(fixedDelayString = "${review-ai.analysis.interval-ms:30000}",
             initialDelayString = "${review-ai.analysis.initial-delay-ms:60000}")
     public void round() {

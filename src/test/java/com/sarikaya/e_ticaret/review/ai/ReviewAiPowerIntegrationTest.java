@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -84,7 +85,7 @@ class ReviewAiPowerIntegrationTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
-    void buttonOpensAndClosesTheServiceAndGatesRequests() throws Exception {
+    void serviceIsAlwaysOnAndTheButtonOnlyTogglesTheSummaryWriter() throws Exception {
         ReviewTestData data = new ReviewTestData(jdbc);
         ReviewApiClient api = new ReviewApiClient(mvc, users);
         long admin = data.user("Yönetici", "Kişi", "ADMIN");
@@ -99,22 +100,18 @@ class ReviewAiPowerIntegrationTest {
 
         try (Connection connection = RabbitTestBroker.connect(RABBIT, RabbitTestBroker.REVIEW_AI_USER,
                 RabbitTestBroker.REVIEW_AI_PASSWORD); Channel service = connection.createChannel()) {
-            // Kapalı başlar; site servise "kapalı" der ve bekleyen yorum için istek göndermez.
-            assertEquals(Boolean.FALSE, nextWish(service));
-            report(service, "OFF");
-            waitFor(() -> power.state() == ReviewAiPower.State.OFF);
-            JsonNode closed = api.expect(api.get(URL, admin), 200);
-            assertEquals("OFF", closed.get("state").asString());
-            assertEquals(1, closed.get("pendingReviews").asInt());
+            // Sahip 2026-12-16: servis hep açık istenir; özet düğmesi kapalı başlar. Servis hazır değilken istek gitmez.
+            assertEquals(Boolean.TRUE, nextWish(service));
+            report(service, "STARTING");
+            waitFor(() -> power.state() == ReviewAiPower.State.STARTING);
+            JsonNode starting = api.expect(api.get(URL, admin), 200);
+            assertEquals("STARTING", starting.get("state").asString());
+            assertFalse(starting.get("summaryOn").asBoolean());
+            assertEquals(1, starting.get("pendingReviews").asInt());
             Thread.sleep(500); // birkaç tur geçer
             assertNull(service.basicGet("review-ai.analysis-requests", true));
 
-            // Açılır: servis hazır olana kadar istek yine gitmez, hazır olunca yorum bir kez gider.
-            assertEquals("STARTING", api.expect(api.post(URL, "{\"on\":true}", admin), 200).get("state").asString());
-            waitFor(() -> Boolean.TRUE.equals(wish(service)));
-            report(service, "STARTING");
-            Thread.sleep(500);
-            assertNull(service.basicGet("review-ai.analysis-requests", true));
+            // Servis hazır olunca yorum, özet düğmesi kapalıyken de bir kez analize gider.
             report(service, "ON");
             GetResponse[] request = new GetResponse[1];
             waitFor(() -> (request[0] = reviewCommand(service)) != null);
@@ -123,16 +120,20 @@ class ReviewAiPowerIntegrationTest {
             assertNull(reviewCommand(service), "bekleyen yorum bir kez gönderilir");
             assertEquals("ON", api.expect(api.get(URL, admin), 200).get("state").asString());
 
-            // Aynı isteği yinelemek yeni denetim kaydı açmaz; kapatınca yeni yorum beklemede kalır.
-            api.expect(api.post(URL, "{\"on\":true}", admin), 200);
-            assertEquals("STOPPING", api.expect(api.post(URL, "{\"on\":false}", admin), 200).get("state").asString());
-            waitFor(() -> Boolean.FALSE.equals(wish(service)));
-            data.review(data.product(), customer, 4, "Kapalıyken yazılan ikinci yorum.", "PUBLISHED");
-            Thread.sleep(500);
-            assertNull(service.basicGet("review-ai.analysis-requests", true));
-            assertEquals(2, api.expect(api.get(URL, admin), 200).get("pendingReviews").asInt());
+            // Özet düğmesi açılıp kapanır; servis yine hep "açık" istenir ve analiz sürer.
+            JsonNode on = api.expect(api.post(URL, "{\"on\":true}", admin), 200);
+            assertEquals("ON", on.get("state").asString());
+            assertTrue(on.get("summaryOn").asBoolean());
+            api.expect(api.post(URL, "{\"on\":true}", admin), 200); // aynı istek yeni denetim kaydı açmaz
+            JsonNode off = api.expect(api.post(URL, "{\"on\":false}", admin), 200);
+            assertEquals("ON", off.get("state").asString());
+            assertFalse(off.get("summaryOn").asBoolean());
+            assertEquals(Boolean.TRUE, nextWish(service));
+            long second = data.review(data.product(), customer, 4, "Özet kapalıyken yazılan ikinci yorum.", "PUBLISHED");
+            waitFor(() -> (request[0] = reviewCommand(service)) != null);
+            assertEquals(second, json.readTree(request[0].getBody()).get("data").get("reviewId").asLong());
         }
-        assertEquals(List.of("REVIEW_AI_ON", "REVIEW_AI_OFF"), jdbc.queryForList(
+        assertEquals(List.of("REVIEW_AI_SUMMARY_ON", "REVIEW_AI_SUMMARY_OFF"), jdbc.queryForList(
                 "SELECT action FROM admin_audit_log WHERE target_type = 'REVIEW_AI' ORDER BY id", String.class));
     }
 

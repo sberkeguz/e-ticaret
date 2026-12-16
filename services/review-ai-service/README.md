@@ -292,7 +292,7 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   soru metni yoktur. Şemalar `contract/analysis/question-*.v1.schema.json`.
 - Yalnız küfür modeli (`kufur-berturk-v1`, yorumla aynı eşik) çalışır. Model hatası ya da süresi geçmiş komut → yanıt
   yok, ack; backend 6 saat sonra yeniden sorar.
-- Backend yalnız bekleyen soruları sorar ve aç/kapat düğmesine uyar. `offensive: true` gelirse soruya AI_OFFENSIVE
+- Backend yalnız bekleyen soruları sorar; servis hazır değilken sormaz. `offensive: true` gelirse soruya AI_OFFENSIVE
   etiketi eklenir; soru reddedilmez, kararı admin verir. Ağır küfür zaten kelime filtresinde (backend) reddedilir.
 - Soru metni loglanmaz. Testler: `python -m unittest tests.test_question_check`, backend'de `QuestionCheck*Test`.
 
@@ -316,10 +316,13 @@ Duygu, çelişki, konu ve küfür analizi yine kendi modellerimizde kalır.
 - Claude'un yazdığı özetler kendi modelimizin eğitim verisine **katılmaz** (Anthropic kullanım koşulları).
 - Testler: `python -m unittest tests.test_summary` (gerçek API çağrısı yok).
 
-## Aç/kapat (yönetici panelindeki düğme)
+## Aç/kapat (servis hep açık; panel düğmesi yalnız özet)
 
 Konteynerin ana süreci `app/power.py`'dir (bekçi). Uykuda başlar: model yüklemez, kuyruktan iş almaz. Asıl servis
-(`app/main.py`) ayrı bir alt süreçtir; "Aç" ile başlar, "Kapat" ile elindeki mesajı bitirip çıkar ve belleği bırakır.
+(`app/main.py`) ayrı bir alt süreçtir; "açık" komutuyla başlar, "kapalı" komutuyla elindeki mesajı bitirip çıkar ve
+belleği bırakır. Sahip kararı 2026-12-16: backend her zaman "açık" gönderir (analiz, ürün türü ve soru denetimi hep
+çalışır). Yönetici panelindeki düğme servise hiç gitmez; yalnız backend'in özet isteği gönderip göndermeyeceğini
+belirler.
 
 | Yön | Anahtar | Kuyruk | Gövde (`data`) |
 |---|---|---|---|
@@ -330,7 +333,7 @@ Konteynerin ana süreci `app/power.py`'dir (bekçi). Uykuda başlar: model yükl
   `ReviewAiPowerRequested`, `ReviewAiStatusReported`.
 - İkisi de 5 sn'de bir yinelenir; bu yüzden kaybolan mesajın yeniden denemesi ve DLQ'su yoktur.
 - `state`: `OFF`, `STARTING`, `ON`, `STOPPING`, `ERROR` (alt süreç kendiliğinden çıktı, 60 sn sonra yeniden denenir).
-- Backend istenen durumu bellekte tutar ve her açılışta kapalı başlar. Durum `ON` değilken analiz ve özet isteği
-  göndermez; bekleyen yorumlar açılınca birer kez gönderilir.
+- Backend durum `ON` değilken hiç istek göndermez; bekleyen yorumlar servis açılınca birer kez gönderilir. Özet
+  isteği ayrıca özet düğmesinin açık olmasını ister; düğme bellektedir ve her açılışta kapalı başlar.
 - `/health/ready` bekçinin RabbitMQ bağlantısını gösterir; yapay zekânın açık olduğu anlamına gelmez.
 - Testler: `python -m unittest tests.test_power`, backend'de `ReviewAiPower*Test`.

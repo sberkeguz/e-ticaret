@@ -8,11 +8,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Admin: yorum yapay zekâsını açıp kapatma. Her değişiklik denetim kaydına yazılır. */
+/** Admin: yorum yapay zekâsının durumu ve özet yazarını açıp kapatma. Her değişiklik denetim kaydına yazılır. */
 @Service
 public class ReviewAiPowerAdmin {
-    /** pendingReviews: yayında olup henüz (güncel haliyle) analiz edilmemiş metinli yorum sayısı. */
-    public record PowerStatus(ReviewAiPower.State state, boolean wanted, long pendingReviews) {
+    /**
+     * state: servisin durumu (servis hep açık istenir). summaryOn: özet yazarı düğmesi. pendingReviews: yayında olup
+     * henüz (güncel haliyle) analiz edilmemiş metinli yorum sayısı.
+     */
+    public record PowerStatus(ReviewAiPower.State state, boolean summaryOn, long pendingReviews) {
     }
 
     private static final String PENDING_SQL = """
@@ -35,7 +38,7 @@ public class ReviewAiPowerAdmin {
 
     public PowerStatus status() {
         Long pending = power.enabled() ? jdbc.queryForObject(PENDING_SQL, Long.class) : Long.valueOf(0);
-        return new PowerStatus(power.state(), power.wanted(), pending == null ? 0 : pending);
+        return new PowerStatus(power.state(), power.summaryOn(), pending == null ? 0 : pending);
     }
 
     /** Kayıt yazılamazsa durum değişmez. */
@@ -46,10 +49,10 @@ public class ReviewAiPowerAdmin {
         if (!power.enabled()) {
             throw ReviewException.conflict("REVIEW_AI_BUTTON_DISABLED", "Yapay zekâ düğmesi bu kurulumda kapalı.");
         }
-        if (power.wanted() != on) {
-            tx.executeWithoutResult(status ->
-                    audit.record(adminId, on ? "REVIEW_AI_ON" : "REVIEW_AI_OFF", "REVIEW_AI", "service", null));
-            power.set(on);
+        if (power.summaryOn() != on) {
+            tx.executeWithoutResult(status -> audit.record(adminId,
+                    on ? "REVIEW_AI_SUMMARY_ON" : "REVIEW_AI_SUMMARY_OFF", "REVIEW_AI", "summary", null));
+            power.setSummary(on);
         }
         return status();
     }

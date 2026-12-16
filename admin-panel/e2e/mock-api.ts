@@ -416,7 +416,7 @@ export async function mockBackend(page: Page, state: MockState): Promise<MockSta
 
         // Varsayılan: bu kurulumda yapay zekâ aç/kapat düğmesi yok (şerit görünmez). Düğme testi kendi yanıtını verir.
         if (path === "/api/admin/review-ai/power" && method === "GET") {
-            return json(route, { state: "DISABLED", wanted: false, pendingReviews: 0 });
+            return json(route, { state: "DISABLED", summaryOn: false, pendingReviews: 0 });
         }
         if (await handleReviewRoute(route, state.reviews, { method, path, url, body, role: state.role })) return;
         if (await handleQuestionRoute(route, state.questions, { method, path, body, guest: !hasToken })) return;

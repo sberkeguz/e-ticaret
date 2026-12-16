@@ -44,7 +44,7 @@ public class AdminReviewAiController {
     public record MergeRequest(Long targetId) {
     }
 
-    /** Yapay zekânın aç/kapat durumu ve analiz bekleyen yorum sayısı. */
+    /** Yapay zekâ servisinin durumu, özet yazarı düğmesi ve analiz bekleyen yorum sayısı. */
     @GetMapping("/api/admin/review-ai/power")
     public ReviewAiPowerAdmin.PowerStatus power() {
         return power.status();

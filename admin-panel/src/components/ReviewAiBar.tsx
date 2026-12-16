@@ -4,27 +4,28 @@ import { type ReviewAiPower, type ReviewAiState, fetchReviewAiPower, setReviewAi
 import "../reviews.css";
 
 const TITLES: Record<Exclude<ReviewAiState, "DISABLED">, string> = {
-    OFF: "Kapalı", STARTING: "Açılıyor…", ON: "Açık", STOPPING: "Kapanıyor…", ERROR: "Hata", NO_RESPONSE: "Servis yanıt vermiyor",
+    STARTING: "Açılıyor…", ON: "Açık", ERROR: "Hata", NO_RESPONSE: "Servis yanıt vermiyor",
 };
 const NOTES: Partial<Record<ReviewAiState, string>> = {
-    OFF: "Yeni yorumlarda küfür, çelişki ve konu kontrolü yapılmıyor; açınca bekleyenler sırayla incelenir.",
+    STARTING: "Küfür, çelişki, konu, ürün türü ve soru kontrolü servis açılınca başlar; bekleyenler sırayla incelenir.",
     ERROR: "Yapay zekâ başlatılamadı ya da durdu. Bir dakika içinde kendiliğinden yeniden denenir.",
     NO_RESPONSE: "Yapay zekâ servisi çalışmıyor olabilir. Siteyi baslat.ps1 ile yeniden başlatın.",
 };
 const SLOW_MS = 10_000;
-/** Açılırken ve kapanırken durum daha sık sorulur. */
+/** Servis açılırken durum daha sık sorulur. */
 const FAST_MS = 2_000;
 
 /**
- * Yorum yapay zekâsının aç/kapat şeridi. Yorumlar sayfasında hep durur; diğer yönetici sayfalarında yalnız yapay
- * zekâ açık DEĞİLKEN görünür (açmayı unutmamak için). Durum okunamazsa ya da düğme kurulu değilse görünmez.
+ * Yorum yapay zekâsı şeridi. Sahip kararı 2026-12-16: yapay zekâ (küfür, çelişki, konu, ürün türü, soru) hep açıktır;
+ * düğme yalnız özet yazarını açıp kapatır. Yorumlar sayfasında hep durur; diğer yönetici sayfalarında yalnız servis
+ * çalışmıyorken görünür. Durum okunamazsa ya da düğme kurulu değilse görünmez.
  */
 export default function ReviewAiBar() {
     const { pathname } = useLocation();
     const [power, setPower] = useState<ReviewAiPower | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const moving = power?.state === "STARTING" || power?.state === "STOPPING";
+    const moving = power?.state === "STARTING";
 
     const load = useCallback(async () => {
         const result = await fetchReviewAiPower();
@@ -45,7 +46,7 @@ export default function ReviewAiBar() {
     const toggle = async () => {
         setBusy(true);
         setError("");
-        const result = await setReviewAiPower(!power.wanted);
+        const result = await setReviewAiPower(!power.summaryOn);
         if (result.ok) setPower(result.data);
         else setError(result.message);
         setBusy(false);
@@ -59,10 +60,11 @@ export default function ReviewAiBar() {
                 <strong role="status">Yorum yapay zekâsı: {TITLES[power.state]}</strong>
                 <span className="review-ai-bar-count">Sırada bekleyen yorum: {power.pendingReviews}</span>
                 {note && <p>{note}</p>}
+                <p>Özet yazarı: <strong>{power.summaryOn ? "Açık" : "Kapalı"}</strong></p>
                 {error && <p role="alert">{error}</p>}
             </div>
-            <button type="button" className={`button button-small ${power.wanted ? "button-quiet" : "button-primary"}`} disabled={busy} onClick={() => void toggle()}>
-                {power.wanted ? "Kapat" : "Aç"}
+            <button type="button" className={`button button-small ${power.summaryOn ? "button-quiet" : "button-primary"}`} disabled={busy} onClick={() => void toggle()}>
+                {power.summaryOn ? "Özeti kapat" : "Özeti aç"}
             </button>
         </section>
     );
