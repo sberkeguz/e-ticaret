@@ -17,13 +17,15 @@ export interface AdminQuestion {
     question: string; answer: string | null; status: QuestionStatus; askedAt: string; answeredAt: string | null;
     /** İyimser kilit: işlem isteği bu sürümü taşır; başka admin değiştirdiyse 409 QUESTION_CHANGED. */
     version: number;
-    /** Kelime filtresi ve yapay zekâ etiketleri (yalnızca admine). PROFANITY_SEVERE: otomatik reddedildi. */
+    /** Yapay zekâ etiketi (yalnızca admine). Eski sorularda kelime filtresi etiketleri de olabilir. */
     filterReasons: string[];
     /** Küfür yapay zekâsının puanı (0..1); henüz sorulmadıysa null. */
     offensiveScore: number | null;
+    /** Yöneticinin "küfür var mı?" kararı (yapay zekânın eğitimi için); verilmediyse null. */
+    offensiveVerdict: boolean | null;
 }
 
-/** Soru etiketlerinin admin ekranındaki adları (yorum filtresiyle aynı nedenler). */
+/** Soru etiketlerinin admin ekranındaki adları (AI_OFFENSIVE dışındakiler 2026-12-18 öncesinden kalma). */
 export const FILTER_REASON_LABEL: Record<string, string> = {
     PROFANITY_SEVERE: "Ağır küfür (otomatik reddedildi)",
     PROFANITY: "Küfür",
@@ -31,7 +33,7 @@ export const FILTER_REASON_LABEL: Record<string, string> = {
     CONTACT: "İletişim bilgisi",
     REPEATED_CHARS: "Tekrarlı harf",
     ALL_CAPS: "Tamamı büyük harf",
-    AI_OFFENSIVE: "Yapay zekâ: kötü dil",
+    AI_OFFENSIVE: "Yapay zekâ: küfür olabilir",
 };
 export interface AdminQuestionPage { items: AdminQuestion[]; total: number; page: number; size: number }
 
@@ -71,6 +73,9 @@ export const answerQuestion = (id: number, answer: string, version: number) =>
 
 export const rejectQuestion = (id: number, version: number) =>
     request<AdminQuestion>(`/api/admin/questions/${id}/reject`, { method: "PUT", body: JSON.stringify({ version }) }, ADMIN_MESSAGES);
+
+export const sendOffensiveVerdict = (id: number, offensive: boolean) =>
+    request<AdminQuestion>(`/api/admin/questions/${id}/offensive-verdict`, { method: "PUT", body: JSON.stringify({ offensive }) }, ADMIN_MESSAGES);
 
 export function formatDate(iso: string | null): string {
     if (!iso) return "";

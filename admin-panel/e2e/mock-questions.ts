@@ -13,12 +13,12 @@ export interface QuestionsMock {
     nextId: number;
     /** Gelen admin işlemleri (gönderilen sürümle). */
     actions: { id: number; action: string; version: number }[];
-    /** Sıradaki soruya kelime filtresinin vereceği sonuç (ör. ağır küfür → REJECTED); bir kez kullanılır. */
-    nextAskFilter: { status: "PENDING" | "REJECTED"; reasons: string[] } | null;
+    /** Gelen "küfür var / yok" kararları. */
+    verdicts: { id: number; offensive: boolean }[];
 }
 
 export const newQuestionsMock = (overrides: Partial<QuestionsMock> = {}): QuestionsMock => ({
-    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], nextAskFilter: null, ...overrides,
+    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], verdicts: [], ...overrides,
 });
 
 const json = (route: Route, body: unknown, status = 200) =>
@@ -45,13 +45,11 @@ export async function handleQuestionRoute(route: Route, mock: QuestionsMock, { m
             mock.asked.push(question);
             const id = mock.nextId++;
             const now = new Date().toISOString();
-            const filter = mock.nextAskFilter ?? { status: "PENDING" as const, reasons: [] };
-            mock.nextAskFilter = null;
-            if (!guest) mock.mine.unshift({ id, question, askedAt: now, status: filter.status });
+            if (!guest) mock.mine.unshift({ id, question, askedAt: now, status: "PENDING" });
             mock.admin.push({ id, productId, productName: `Ürün ${productId}`, userId: guest ? null : 7, askerName: guest ? "Misafir" : "A*** Y****",
-                question, answer: null, status: filter.status, askedAt: now, answeredAt: null, version: 0,
-                filterReasons: filter.reasons, offensiveScore: null });
-            await json(route, { id, status: filter.status }, 201);
+                question, answer: null, status: "PENDING", askedAt: now, answeredAt: null, version: 0,
+                filterReasons: [], offensiveScore: null, offensiveVerdict: null });
+            await json(route, { id, status: "PENDING" }, 201);
             return true;
         }
     }
@@ -89,6 +87,17 @@ export async function handleQuestionRoute(route: Route, mock: QuestionsMock, { m
             mock.published = mock.published.filter((q) => q.id !== found.id);
         }
         mock.mine = mock.mine.filter((q) => q.id !== found.id);
+        await json(route, found);
+        return true;
+    }
+    if ((match = path.match(/^\/api\/admin\/questions\/(\d+)\/offensive-verdict$/)) && method === "PUT") {
+        const found = mock.admin.find((q) => q.id === Number(match![1]));
+        if (!found) {
+            await json(route, { status: 404, code: "RESOURCE_NOT_FOUND", message: "Soru bulunamadı." }, 404);
+            return true;
+        }
+        found.offensiveVerdict = body.offensive === true;
+        mock.verdicts.push({ id: found.id, offensive: found.offensiveVerdict });
         await json(route, found);
         return true;
     }

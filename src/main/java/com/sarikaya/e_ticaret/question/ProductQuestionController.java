@@ -4,6 +4,7 @@ import com.sarikaya.e_ticaret.question.ProductQuestionService.AdminQuestion;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.AdminQuestionPage;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.AnswerRequest;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.Asked;
+import com.sarikaya.e_ticaret.question.ProductQuestionService.OffensiveVerdictRequest;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.QuestionPage;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.QuestionRequest;
 import com.sarikaya.e_ticaret.question.ProductQuestionService.RejectRequest;
@@ -79,5 +80,12 @@ public class ProductQuestionController {
     public AdminQuestion reject(@PathVariable long id, @AuthenticationPrincipal User admin,
                                 @RequestBody(required = false) RejectRequest request) {
         return questions.reject(admin, id, request == null ? null : request.version());
+    }
+
+    /** "Küfür var / yok" kararı: yalnızca yapay zekânın eğitimi için saklanır, sorunun durumu değişmez. */
+    @PutMapping("/api/admin/questions/{id}/offensive-verdict")
+    public AdminQuestion offensiveVerdict(@PathVariable long id, @AuthenticationPrincipal User admin,
+                                          @RequestBody OffensiveVerdictRequest request) {
+        return questions.setOffensiveVerdict(admin, id, request == null ? null : request.offensive());
     }
 }

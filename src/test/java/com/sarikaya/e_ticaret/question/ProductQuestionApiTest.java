@@ -22,9 +22,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.Set;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** Soru-cevap: misafir/üye soru sorar, admin cevaplayınca yayınlanır; reddetme, yetki, sınırlar, audit. */
 @IntegrationTest
@@ -89,25 +92,47 @@ class ProductQuestionApiTest {
     }
 
     @Test
-    void wordFilterRejectsSevereSwearingAndLabelsTheRest() throws Exception {
-        // Ağır küfür (V39'da "amk" ağır): soru hemen reddedilir, admin kuyruğuna ve sayaca düşmez.
-        JsonNode severe = api.expect(ask(product, "Bu amk ürün kaç gram geliyor?", null), 201);
-        assertEquals("REJECTED", severe.get("status").asString());
-        assertEquals(0, api.expect(api.get("/api/admin/questions/pending-count", admin), 200).get("count").asLong());
-        JsonNode rejected = api.expect(api.get("/api/admin/questions?status=REJECTED", admin), 200);
-        assertEquals("PROFANITY_SEVERE", rejected.get("items").get(0).get("filterReasons").get(0).asString());
-
-        // Link: soru bekler, admin etiketi görür; temiz soru etiketsizdir.
-        JsonNode link = api.expect(ask(product, "Detaylar www.ornek-site.com adresinde mi yazıyor?", member), 201);
-        assertEquals("PENDING", link.get("status").asString());
-        api.expect(ask(product, Q, null), 201);
+    void questionsSkipTheWordFilterAndStayAnswerable() throws Exception {
+        for (String text : new String[]{"Bu amk ürün kaç gram geliyor?", "Detaylar www.ornek-site.com adresinde mi?"}) {
+            assertEquals("PENDING", api.expect(ask(product, text, null), 201).get("status").asString());
+        }
         JsonNode pending = api.expect(api.get("/api/admin/questions?status=PENDING", admin), 200);
         assertEquals(2, pending.get("total").asLong());
-        JsonNode first = pending.get("items").get(0);
-        assertEquals(link.get("id").asLong(), first.get("id").asLong());
-        assertEquals("LINK", first.get("filterReasons").get(0).asString());
-        assertTrue(first.get("offensiveScore").isNull());
+        assertEquals(0, pending.get("items").get(0).get("filterReasons").size());
         assertEquals(0, pending.get("items").get(1).get("filterReasons").size());
+        api.expect(answer(pending.get("items").get(0).get("id").asLong(), "500 gram.", admin), 200);
+        assertEquals(1, publicList(null).get("total").asLong());
+    }
+
+    @Test
+    void offensiveVerdictIsStoredWithoutChangingTheQuestion() throws Exception {
+        long id = api.expect(ask(product, Q, null), 201).get("id").asLong();
+        String path = "/api/admin/questions/" + id + "/offensive-verdict";
+        assertEquals(403, api.put(path, "{\"offensive\":true}", member).status());
+        assertEquals(403, api.put(path, "{\"offensive\":true}", null).status());
+        assertEquals(400, api.put(path, "{}", admin).status());
+        assertEquals(404, api.put("/api/admin/questions/999999999/offensive-verdict", "{\"offensive\":true}", admin).status());
+        assertNull(jdbc.queryForObject("SELECT offensive_verdict FROM product_questions WHERE id = ?", Boolean.class, id));
+
+        int before = version(id);
+        JsonNode marked = api.expect(api.put(path, "{\"offensive\":true}", admin), 200);
+        assertTrue(marked.get("offensiveVerdict").asBoolean());
+        assertEquals("PENDING", marked.get("status").asString());
+        assertEquals(before, version(id)); // yazılmakta olan cevap 409 almaz
+
+        // Karar değiştirilebilir; küfür denmiş soru yine cevaplanır ve karar durur.
+        JsonNode changed = api.expect(api.put(path, "{\"offensive\":false}", admin), 200);
+        assertEquals(false, changed.get("offensiveVerdict").asBoolean());
+        api.expect(api.put(path, "{\"offensive\":true}", admin), 200);
+        api.expect(answer(id, "500 gram.", admin), 200);
+        assertEquals(true, jdbc.queryForObject("SELECT offensive_verdict FROM product_questions WHERE id = ?", Boolean.class, id));
+        // Her değişiklik denetim kaydında; soru metni yok.
+        List<String> audits = jdbc.queryForList("SELECT to_jsonb(a)::text FROM admin_audit_log a WHERE target_type = 'PRODUCT_QUESTION'"
+                + " AND target_id = ? AND action = 'QUESTION_OFFENSIVE_VERDICT'", String.class, String.valueOf(id));
+        assertEquals(3, audits.size());
+        assertTrue(audits.stream().noneMatch(x -> x.contains(Q)));
+        // Karar mağazada görünmez.
+        assertNull(publicList(null).get("items").get(0).get("offensiveVerdict"));
     }
 
     @Test

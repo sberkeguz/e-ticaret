@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
     ANSWER_MAX, FILTER_REASON_LABEL, type AdminQuestion, type AdminQuestionPage, type QuestionStatus, answerQuestion, fetchAdminQuestions, formatDate,
-    rejectQuestion,
+    rejectQuestion, sendOffensiveVerdict,
 } from "../questions";
 import { QUESTIONS_CHANGED_EVENT } from "../components/PendingQuestionsBadge";
 import "../reviews.css";
@@ -62,6 +62,20 @@ export default function AdminQuestions() {
         setReloadKey((k) => k + 1);
     }
 
+    /** Yalnızca kararı saklar; soru listede kalır, yazılan taslak ve sürüm değişmez. */
+    async function giveVerdict(q: AdminQuestion, offensive: boolean) {
+        if (busy !== null || q.offensiveVerdict === offensive) return;
+        setBusy(q.id);
+        setError("");
+        const result = await sendOffensiveVerdict(q.id, offensive);
+        setBusy(null);
+        if (!result.ok) {
+            setError(result.message);
+            return;
+        }
+        setData((d) => d && { ...d, items: d.items.map((x) => (x.id === q.id ? { ...x, offensiveVerdict: offensive } : x)) });
+    }
+
     function showServerVersion(id: number) {
         setDrafts((d) => { const next = { ...d }; delete next[id]; return next; });
         setConflicts((c) => { const next = { ...c }; delete next[id]; return next; });
@@ -105,13 +119,33 @@ export default function AdminQuestions() {
                                         <span className={`badge ${STATUS_BADGE[q.status]}`}>{STATUS_LABEL[q.status]}</span>
                                     </div>
                                     {q.filterReasons.length > 0 && (
-                                        <div className="toolbar" aria-label="Filtre etiketleri">
+                                        <div className="toolbar" aria-label="Soru etiketleri">
                                             {q.filterReasons.map((r) => (
                                                 <span key={r} className="badge badge-red">{FILTER_REASON_LABEL[r] ?? r}</span>
                                             ))}
                                         </div>
                                     )}
                                     <p className="question-text"><b>Soru:</b> {q.question}</p>
+                                    {(q.offensiveScore !== null || q.offensiveVerdict !== null) && (
+                                        <div className="toolbar" role="group" aria-label="Küfür kararı">
+                                            <span className="section-caption">
+                                                {q.filterReasons.includes("AI_OFFENSIVE")
+                                                    ? "Yapay zekâ küfür olabileceğini düşünüyor. Sizce küfür var mı?"
+                                                    // Etiket yalnız bekleyen soruya konur; karardan sonra gelen yüksek puan etiketsiz kalır.
+                                                    : q.status === "PENDING" ? "Yapay zekâ küfür bulmadı. Yanıldıysa işaretleyin:"
+                                                        : "Sizce bu soruda küfür var mı?"}
+                                            </span>
+                                            <button className="button button-quiet" type="button" aria-pressed={q.offensiveVerdict === true}
+                                                    disabled={busy !== null} onClick={() => { void giveVerdict(q, true); }}>
+                                                {q.offensiveVerdict === true ? "✓ Küfür var" : "Küfür var"}
+                                            </button>
+                                            <button className="button button-quiet" type="button" aria-pressed={q.offensiveVerdict === false}
+                                                    disabled={busy !== null} onClick={() => { void giveVerdict(q, false); }}>
+                                                {q.offensiveVerdict === false ? "✓ Küfür yok" : "Küfür yok"}
+                                            </button>
+                                            {q.offensiveVerdict !== null && <span className="section-caption">Kaydedildi</span>}
+                                        </div>
+                                    )}
                                     <p className="section-caption">
                                         {q.askerName}{q.userId === null ? "" : ` (üye #${q.userId})`} · {formatDate(q.askedAt)}
                                     </p>
