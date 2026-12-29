@@ -199,6 +199,7 @@ const isPublic = (method: string, path: string): boolean => path.startsWith("/ap
     || (method === "GET" && /^\/api\/products(\/search|\/\d+)?$/.test(path))
     || (method === "GET" && /^\/api\/products\/\d+\/reviews(\/summary)?$/.test(path))
     || ((method === "GET" || method === "POST") && /^\/api\/products\/\d+\/questions$/.test(path))
+    || (method === "GET" && /^\/api\/products\/\d+\/questions\/topics$/.test(path))
     || path.startsWith("/api/guest/")
     || (method === "GET" && path === "/api/payments/availability");
 

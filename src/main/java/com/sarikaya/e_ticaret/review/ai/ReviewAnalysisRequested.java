@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * Komutlar (backend → review-ai-service), analiz sözleşmesi v1: contract/review-analysis-requested.v1.schema.json ve
  * contract/review-topic-discovery-requested.v1.schema.json. Kişisel veri yok: yazarın adı, kullanıcı id'si,
- * e-postası taşınmaz; yalnız yorum id'si, puan ve metin.
+ * e-postası taşınmaz; yalnız yorum id'si, puan, metin ve ürün adı.
  */
 public final class ReviewAnalysisRequested {
     private ReviewAnalysisRequested() {
@@ -14,10 +14,12 @@ public final class ReviewAnalysisRequested {
 
     /**
      * Tek yorumun analizi. inputHash = md5(rating || ':' || text) (veritabanı hesaplar); yanıt bu imzayla gelir ve
-     * yorum o arada değiştiyse yok sayılır.
+     * yorum o arada değiştiyse yok sayılır. productName: ürünün adı (konu modeli (ürün adı, metin) çiftiyle çalışır);
+     * imzaya girmez, ürün adı değişince yorum yeniden analiz edilmez.
      */
     public record Analyze(String messageId, String type, int version, String occurredAt, Data data) {
-        public record Data(long reviewId, long productId, String inputHash, int rating, String text, String expiresAt) {
+        public record Data(long reviewId, long productId, String inputHash, int rating, String text, String productName,
+                           String expiresAt) {
         }
 
         public static Analyze of(String messageId, Instant occurredAt, Data data) {

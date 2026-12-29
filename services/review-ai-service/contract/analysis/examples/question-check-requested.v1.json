@@ -6,6 +6,7 @@
   "data": {
     "questionId": 7,
     "text": "Bu ürün kaç gramdır, paketi büyük mü?",
-    "expiresAt": "2026-12-16T09:15:30.123Z"
+    "expiresAt": "2026-12-16T09:15:30.123Z",
+    "productName": "Erkek Basic Pamuklu Tişört"
   }
 }

@@ -135,6 +135,7 @@ public class ReviewTestData {
             jdbc.update("DELETE FROM product_reviews WHERE product_id = ?", productId);
             jdbc.update("DELETE FROM product_review_summaries WHERE product_id = ?", productId);
             jdbc.update("DELETE FROM product_review_stats WHERE product_id = ?", productId);
+            jdbc.update("DELETE FROM product_questions WHERE product_id = ?", productId);
         }
         for (Long userId : users) {
             jdbc.update("DELETE FROM review_votes WHERE user_id = ?", userId);

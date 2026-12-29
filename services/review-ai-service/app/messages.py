@@ -15,7 +15,7 @@ PROPOSED_TYPE, PROPOSED_KEY = "ReviewTopicsProposed", "review.topics.proposed"
 PRODUCT_TYPE_TYPE = "ProductTypeRequested"
 CLASSIFIED_TYPE, CLASSIFIED_KEY = "ProductTypeClassified", "review.product-type.classified"
 MAX_PRODUCT_NAME = 150
-# Soru denetimi: ürün sorusunda yalnız küfür modeli (kufur-berturk-v1). Komut analiz kuyruğuna gelir.
+# Soru denetimi: ürün sorusunda küfür modeli (kufur-berturk-v2) ve konu modeli. Komut analiz kuyruğuna gelir.
 QUESTION_CHECK_TYPE = "QuestionCheckRequested"
 QUESTION_CHECKED_TYPE, QUESTION_CHECKED_KEY = "QuestionChecked", "review.question.checked"
 MAX_QUESTION = 500
@@ -49,6 +49,12 @@ def _pos_int(v):
     return isinstance(v, int) and not isinstance(v, bool) and v >= 1
 
 
+def _product_name(d):
+    """İsteğe bağlı ürün adı (konu modeli için). Eski backend göndermez: yok ya da null kabul edilir."""
+    v = d.get("productName")
+    return v is None or (isinstance(v, str) and len(v) <= MAX_PRODUCT_NAME)
+
+
 def validate_command(body):
     """Komutu denetler; (tür, messageId, data) döner. Geçersizse InvalidCommand."""
     _require(isinstance(body, dict), "gövde nesne değil")
@@ -64,6 +70,7 @@ def validate_command(body):
         _require(isinstance(d.get("inputHash"), str) and MD5_RE.fullmatch(d["inputHash"]), "inputHash")
         _require(_pos_int(d.get("rating")) and d["rating"] <= 5, "rating")
         _require(isinstance(d.get("text"), str) and 1 <= len(d["text"]) <= 4000, "text")
+        _require(_product_name(d), "productName")
         _require(isinstance(d.get("expiresAt"), str), "expiresAt")
     elif t == PRODUCT_TYPE_TYPE:
         _require(_pos_int(d.get("productId")), "productId")
@@ -72,6 +79,7 @@ def validate_command(body):
     elif t == QUESTION_CHECK_TYPE:
         _require(_pos_int(d.get("questionId")), "questionId")
         _require(isinstance(d.get("text"), str) and 1 <= len(d["text"]) <= MAX_QUESTION, "text")
+        _require(_product_name(d), "productName")
         _require(isinstance(d.get("expiresAt"), str), "expiresAt")
     else:
         _require(_pos_int(d.get("minClusterSize")), "minClusterSize")
@@ -126,8 +134,8 @@ def classified(command_id, d, label, confidence, model_version):
         "modelVersion": model_version})
 
 
-def question_checked(command_id, d, score, offensive, model_version):
-    """Soru metni olaya girmez; yalnız puan ve karar."""
+def question_checked(command_id, d, score, offensive, topics, model_version):
+    """Soru metni olaya girmez; yalnız puan, karar ve konu kodları."""
     return envelope(command_id, QUESTION_CHECKED_TYPE, "checked", {
         "questionId": d["questionId"], "offensiveScore": round(float(score), 6), "offensive": bool(offensive),
-        "modelVersion": model_version})
+        "topics": list(topics), "modelVersion": model_version})

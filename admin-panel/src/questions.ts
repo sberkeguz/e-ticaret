@@ -1,4 +1,4 @@
-import { request } from "./reviews";
+import { type ReviewTopicCount, request } from "./reviews";
 
 /** Soru-cevap uçları. Soru herkese (misafir dahil) açık; admin cevaplayınca mağazada görünür. */
 
@@ -47,8 +47,14 @@ const MESSAGES: Record<string, string> = {
 /** Karakter sayısı sunucuyla aynı ölçüyle (Unicode kod noktası, baştaki/sondaki boşluk sayılmaz). */
 export const questionLength = (text: string) => [...text.trim()].length;
 
-export const fetchQuestions = (productId: number, page: number) =>
-    request<QuestionPage>(`/api/products/${productId}/questions?page=${page}&size=${QUESTION_PAGE_SIZE}`, {}, MESSAGES, "questions");
+/** topic: yalnızca bu konudaki sorular (açık konu id'si) ya da null. */
+export const fetchQuestions = (productId: number, page: number, topic: number | null = null) =>
+    request<QuestionPage>(`/api/products/${productId}/questions?page=${page}&size=${QUESTION_PAGE_SIZE}${topic ? `&topic=${topic}` : ""}`,
+        {}, MESSAGES, "questions");
+
+/** Konu süzgeci: ürünün cevaplanmış sorularında geçen konular (konuları yapay zekâ verir). */
+export const fetchQuestionTopics = (productId: number) =>
+    request<ReviewTopicCount[]>(`/api/products/${productId}/questions/topics`, {}, MESSAGES, "questions");
 
 export const askQuestion = (productId: number, question: string) =>
     request<{ id: number; status: QuestionStatus }>(`/api/products/${productId}/questions`,

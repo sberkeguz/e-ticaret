@@ -19,7 +19,6 @@ from .discover import propose
 
 log = logging.getLogger(__name__)
 
-OFFENSIVE_VERSION = "kufur-v1"
 
 QUEUE = "review-ai.analysis-requests"
 EXCHANGE = "reviews"
@@ -64,7 +63,7 @@ class Consumer:
                 log.info("süresi geçmiş analiz komutu atlandı (yorum %d)", d["reviewId"])
                 return []
             try:
-                result = self.models.analyze(d["rating"], d["text"])
+                result = self.models.analyze(d["rating"], d["text"], d.get("productName"))
             except Exception as e:  # noqa: BLE001 - model hatası olaydır, süreç düşmez
                 log.warning("analiz hatası (yorum %d): %s", d["reviewId"], type(e).__name__)
                 return [(m.failed(mid, d, "model_error"), m.FAILED_KEY)]
@@ -85,10 +84,12 @@ class Consumer:
                 return []
             try:
                 score, offensive = self.models.offensive_score(d["text"])
+                topics = self.models.topics(d["text"], d.get("productName"))
             except Exception as e:  # noqa: BLE001 - model hatası süreci düşürmez; backend yeniden sorar
                 log.warning("soru denetimi hatası (soru %d): %s", d["questionId"], type(e).__name__)
                 return []
-            return [(m.question_checked(mid, d, score, offensive, OFFENSIVE_VERSION), m.QUESTION_CHECKED_KEY)]
+            return [(m.question_checked(mid, d, score, offensive, topics, self.models.question_version),
+                     m.QUESTION_CHECKED_KEY)]
         try:
             proposals = propose(self.models, d)
         except Exception as e:  # noqa: BLE001

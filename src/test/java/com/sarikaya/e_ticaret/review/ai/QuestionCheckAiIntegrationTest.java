@@ -14,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,12 +25,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** Soru denetimi isteği ve yanıtı: istek bir kez gider, puan yazılır, kötüyse etiket eklenir, karar adminde kalır. */
+/**
+ * Soru denetimi isteği ve yanıtı: istek bir kez gider, puan yazılır, kötüyse etiket eklenir, karar adminde kalır;
+ * konular yazılır ve müşteri soruları konuya göre süzebilir.
+ */
 @IntegrationTest
 class QuestionCheckAiIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private NamedParameterJdbcTemplate named;
     @Autowired private QuestionCheckHandler handler;
+    @Autowired private com.sarikaya.e_ticaret.question.ProductQuestionService questions;
+    private static final String MODEL = "kufur-v2+konu-v9";
     private final JsonMapper json = JsonMapper.builder().build();
     private ReviewTestData data;
     private long product;
@@ -67,37 +73,60 @@ class QuestionCheckAiIntegrationTest {
     }
 
     private QuestionCheckEvents.Checked checked(long id, double score, boolean offensive) {
-        return new QuestionCheckEvents.Checked(UUID.randomUUID().toString(), id, score, offensive, "kufur-v1");
+        return checked(id, score, offensive, List.of(), MODEL);
+    }
+
+    private QuestionCheckEvents.Checked checked(long id, double score, boolean offensive, List<String> topics,
+                                                String model) {
+        return new QuestionCheckEvents.Checked(UUID.randomUUID().toString(), id, score, offensive, topics, model);
+    }
+
+    private QuestionCheckRequester requester(RabbitTemplate rabbit) {
+        return new QuestionCheckRequester(named, rabbit, json, Duration.ofHours(6), MODEL);
+    }
+
+    private List<String> topicCodes(long id) {
+        return jdbc.queryForList("""
+                SELECT t.code FROM product_question_topics qt JOIN review_topics t ON t.id = qt.topic_id
+                 WHERE qt.question_id = ? ORDER BY t.code""", String.class, id);
+    }
+
+    /** Ürün türünden bağımsız (her ürüne uyan) iki açık konu kodu. */
+    private List<String> generalCodes() {
+        return jdbc.queryForList("""
+                SELECT code FROM review_topics WHERE status = 'ACTIVE' AND origin = 'SEED' AND product_types IS NULL
+                 ORDER BY code LIMIT 2""", String.class);
     }
 
     @Test
-    void onlyPendingQuestionsAreAskedOnceAndNotWhenBrokerFails() {
+    void pendingAndPublishedQuestionsAreAskedOnceAndNotWhenBrokerFails() {
         long pending = question("PENDING", null);
         long rejected = question("REJECTED", "PROFANITY_SEVERE");
         long published = question("PUBLISHED", null);
         RabbitTemplate broken = mock(RabbitTemplate.class);
         when(broken.invoke(any())).thenThrow(new AmqpIOException(new IOException("broker kapalı")));
-        new QuestionCheckRequester(named, broken, json, Duration.ofHours(6)).requestDue();
+        requester(broken).requestDue();
         assertNull(row(pending).get("ai_requested_at"));
 
-        QuestionCheckRequester requester = new QuestionCheckRequester(named, mock(RabbitTemplate.class), json,
-                Duration.ofHours(6));
+        QuestionCheckRequester requester = requester(mock(RabbitTemplate.class));
         requestUntilSent(requester, pending);
+        requestUntilSent(requester, published); // cevaplanmış soru da konuları için sorulur
         Object sentAt = row(pending).get("ai_requested_at");
         for (int i = 0; i < 50; i++) {
             requester.requestDue();
         }
         assertEquals(sentAt, row(pending).get("ai_requested_at")); // yanıt beklenirken yinelenmez
         assertNull(row(rejected).get("ai_requested_at"));
-        assertNull(row(published).get("ai_requested_at"));
 
-        // Yanıt geldi: bir daha sorulmaz.
+        // Beklenen modelden yanıt geldi: bir daha sorulmaz.
         handler.handle(checked(pending, 0.01, false));
-        jdbc.update("UPDATE product_questions SET ai_requested_at = NULL WHERE id = ?", pending);
+        handler.handle(checked(published, 0.01, false));
+        jdbc.update("UPDATE product_questions SET ai_requested_at = NULL WHERE id IN (?, ?)", pending, published);
         for (int i = 0; i < 50; i++) {
             requester.requestDue();
         }
         assertNull(row(pending).get("ai_requested_at"));
+        assertNull(row(published).get("ai_requested_at"));
     }
 
     @Test
@@ -128,5 +157,49 @@ class QuestionCheckAiIntegrationTest {
         handler.handle(checked(answered, 0.95, true));
         assertEquals("PUBLISHED", row(answered).get("status"));
         assertNull(row(answered).get("filter_reasons"));
+    }
+
+    @Test
+    void topicsAreWrittenReplacedAndFilterable() {
+        List<String> codes = generalCodes();
+        assertEquals(2, codes.size());
+        long q1 = question("PUBLISHED", null);
+        long q2 = question("PUBLISHED", null);
+        long rejected = question("REJECTED", null);
+        handler.handle(checked(q1, 0.01, false, List.of(codes.get(0), codes.get(1)), MODEL));
+        handler.handle(checked(q2, 0.01, false, List.of(codes.get(0), "YOK-BOYLE-KOD"), MODEL));
+        handler.handle(checked(rejected, 0.01, false, List.of(codes.get(0)), MODEL));
+        assertEquals(codes, topicCodes(q1));
+        assertEquals(List.of(codes.get(0)), topicCodes(q2)); // bilinmeyen kod atlanır
+        assertEquals(List.of(), topicCodes(rejected)); // reddedilen soruya konu yazılmaz
+        assertEquals(MODEL, jdbc.queryForObject("SELECT topics_model FROM product_questions WHERE id = ?",
+                String.class, q1));
+
+        // Müşteri süzgeci: konu sayıları ve konuya göre liste.
+        var counts = questions.topics(product, null);
+        assertEquals(2, counts.size());
+        assertEquals(2, counts.get(0).count());
+        long second = counts.get(1).id();
+        var filtered = questions.list(product, null, 0, 10, second);
+        assertEquals(1, filtered.total());
+        assertEquals(q1, filtered.items().get(0).id());
+        assertEquals(2, questions.list(product, null, 0, 10, null).total());
+
+        // Yeni yanıt konuları değiştirir; eski servis (konu yok) konulara dokunmaz.
+        handler.handle(checked(q1, 0.01, false, List.of(codes.get(1)), MODEL));
+        assertEquals(List.of(codes.get(1)), topicCodes(q1));
+        handler.handle(checked(q1, 0.01, false, null, "kufur-v2"));
+        assertEquals(List.of(codes.get(1)), topicCodes(q1));
+        assertEquals(MODEL, jdbc.queryForObject("SELECT topics_model FROM product_questions WHERE id = ?",
+                String.class, q1));
+    }
+
+    @Test
+    void oldServiceAnswerKeepsQuestionDueForTopics() {
+        long pending = question("PENDING", null);
+        handler.handle(checked(pending, 0.01, false, null, "kufur-v2"));
+        assertNotNull(row(pending).get("ai_checked_at")); // puan yazıldı
+        QuestionCheckRequester requester = requester(mock(RabbitTemplate.class));
+        requestUntilSent(requester, pending); // konular için yeniden sorulur
     }
 }

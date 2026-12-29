@@ -15,10 +15,16 @@ export interface QuestionsMock {
     actions: { id: number; action: string; version: number }[];
     /** Gelen "küfür var / yok" kararları. */
     verdicts: { id: number; offensive: boolean }[];
+    /** Konu süzgeci: konu sayıları ve hangi sorunun hangi konularda olduğu (soru id → konu id'leri). */
+    topics: { id: number; name: string; count: number }[];
+    topicsOf: Record<number, number[]>;
+    /** Gelen liste isteklerindeki konu parametresi (yoksa null). */
+    topicRequests: (number | null)[];
 }
 
 export const newQuestionsMock = (overrides: Partial<QuestionsMock> = {}): QuestionsMock => ({
-    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], verdicts: [], ...overrides,
+    published: [], mine: [], admin: [], asked: [], nextAskError: null, nextId: 100, actions: [], verdicts: [],
+    topics: [], topicsOf: {}, topicRequests: [], ...overrides,
 });
 
 const json = (route: Route, body: unknown, status = 200) =>
@@ -28,10 +34,18 @@ interface QuestionRequest { method: string; path: string; body: Record<string, u
 
 export async function handleQuestionRoute(route: Route, mock: QuestionsMock, { method, path, body, guest }: QuestionRequest): Promise<boolean> {
     let match: RegExpMatchArray | null;
+    if (/^\/api\/products\/\d+\/questions\/topics$/.test(path) && method === "GET") {
+        await json(route, mock.topics);
+        return true;
+    }
     if ((match = path.match(/^\/api\/products\/(\d+)\/questions$/))) {
         const productId = Number(match[1]);
         if (method === "GET") {
-            await json(route, { items: mock.published, total: mock.published.length, page: 0, size: 10, mine: guest ? [] : mock.mine });
+            const raw = new URL(route.request().url()).searchParams.get("topic");
+            const topic = raw === null ? null : Number(raw);
+            mock.topicRequests.push(topic);
+            const items = topic === null ? mock.published : mock.published.filter((q) => (mock.topicsOf[q.id] ?? []).includes(topic));
+            await json(route, { items, total: items.length, page: 0, size: 10, mine: guest ? [] : mock.mine });
             return true;
         }
         if (method === "POST") {

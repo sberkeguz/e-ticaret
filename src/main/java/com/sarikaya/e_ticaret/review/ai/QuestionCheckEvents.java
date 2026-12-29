@@ -4,6 +4,9 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -14,9 +17,12 @@ public final class QuestionCheckEvents {
     private static final Pattern UUID_TEXT =
             Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern MODEL_VERSION = Pattern.compile("[A-Za-z0-9._:+-]{1,100}");
+    private static final Pattern CODE = Pattern.compile("[A-Z0-9-]{1,40}");
+    private static final int MAX_TOPICS = 100;
 
+    /** topics: sorunun konu kodları; eski servis sürümü göndermezse null (konulara dokunulmaz). */
     public record Checked(String messageId, long questionId, double offensiveScore, boolean offensive,
-                          String modelVersion) {
+                          List<String> topics, String modelVersion) {
     }
 
     private QuestionCheckEvents() {
@@ -92,7 +98,28 @@ public final class QuestionCheckEvents {
         if (modelVersion == null || !MODEL_VERSION.matcher(modelVersion).matches()) {
             throw invalid("modelVersion geçersiz");
         }
-        return new Checked(messageId, id.longValue(), score.doubleValue(), offensive.booleanValue(), modelVersion);
+        return new Checked(messageId, id.longValue(), score.doubleValue(), offensive.booleanValue(),
+                topics(data.get("topics")), modelVersion);
+    }
+
+    private static List<String> topics(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isArray() || node.size() > MAX_TOPICS) {
+            throw invalid("topics dizi değil ya da çok uzun");
+        }
+        List<String> topics = new ArrayList<>();
+        for (JsonNode code : node) {
+            if (!code.isString() || !CODE.matcher(code.stringValue()).matches()) {
+                throw invalid("topics öğesi konu kodu değil");
+            }
+            topics.add(code.stringValue());
+        }
+        if (new HashSet<>(topics).size() != topics.size()) {
+            throw invalid("topics tekrar içeriyor");
+        }
+        return List.copyOf(topics);
     }
 
     private static String text(JsonNode node, String field) {

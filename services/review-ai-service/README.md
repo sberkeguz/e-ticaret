@@ -232,9 +232,11 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 - Komut kuyruğu `review-ai.analysis-requests` (6 saat, 5000 mesaj, 32 MiB, `reject-publish`; DLQ `.dlq`). Olaylar
   özetle aynı `backend.review-ai-events` kuyruğuna gelir. Kurulum `docker/rabbitmq/init-review-ai-user.sh`.
-- Modeller `MODEL_DIR` altında: `kufur-berturk-v1` (aşağıda), `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
-  (`mismatchScore`), `konu-berturk-v6` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme")
-  (eğitim `ai-egitim/kod/`). Birime elle kopyalanır; imaja girmez. Konu eşikleri `konu-berturk-v6/sonuc.json`'da;
+- Modeller `MODEL_DIR` altında: `kufur-berturk-v2` (aşağıda), `duygu-berturk-v2b` (3 sınıf: olumsuz/olumlu/karışık), `celiski-berturk-v7`
+  (`mismatchScore`), `konu-berturk-v9` (43 konu; 7 zayıf konu benzerine katıldı, liste `sonuc.json` "birlestirme";
+  girdi (ürün adı, metin) çifti, komuttaki isteğe bağlı `productName`; yoksa ürünsüz çift. v7 sahip onayı 2026-12-24, v8 sahip isteği 2026-12-25:
+  eski testte mikro F1 v6 0.791 → v7 0.801 → v8 0.802; aynı söz / farklı ürün testinde v7 66/99 → v8 82/99; sahibin 200 yorumunda 0.816 → 0.799, 150 yorumluk sınavda 0.820 → 0.806) (eğitim `ai-egitim/kod/set3_egit.py` "V9b"; v9 sahip isteği 2026-12-28: gerçek yemek siparişi yorumları eklendi, sitedeki 179 yorumluk sınavda v8 0.862 → v9 0.883). Birime elle kopyalanır; imaja
+  girmez. Konu eşikleri `konu-berturk-v9/sonuc.json`'da;
   kuyruk eşikleri `app/analyze.py`'de: `mismatchScore ≥ 0.65` → `modelMismatch`, metnin yıldıza ters olasılığı
   (1-2 yıldızda olumlu, 4-5'te olumsuz) `≥ 0.35` → `sentimentMismatch`. Karışık yorum ("güzel ama kamerası kötü")
   ters sayılmaz. 3 yıldızda (sahip kararı 2026-12-09) metin çok olumsuz (`≥ 0.95`) ya da çok olumlu (`≥ 0.90`;
@@ -245,13 +247,14 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
   üzerinde yakalama ≥ %95 olan en küçük kuyruk olarak seçildi (`esik_son.py`; aynı kümede %95.3, iyimser).
   Ayrılmış saf test kalmadı: canlıda ilk haftalarda kuyruk oranı ve admin "çelişki değil" oranı izlenmeli. CPU'da yorum başına 1 iş parçacığıyla (compose) ~195 ms, 2 ile ~110 ms; bellek ~1.7 GB. `sentimentPositive` yalnız
   "olumlu" sınıfının olasılığıdır; karışık yorumda düşük çıkabilir.
-- Kötü içerik modeli `kufur-berturk-v1` (2 sınıf, sahip kararları 2026-12-08): küfür, hakaret, nefret söylemi,
-  tehdit, cinsel içerik → `offensiveScore` (0..1) ve eşiği geçince `offensive: true`. Eşik `kufur-berturk-v1/sonuc.json`
+- Kötü içerik modeli `kufur-berturk-v2` (2 sınıf, sahip kararları 2026-12-08): küfür, hakaret, nefret söylemi,
+  tehdit, cinsel içerik → `offensiveScore` (0..1) ve eşiği geçince `offensive: true`. Eşik `kufur-berturk-v2/sonuc.json`
   "esik" (valid'de kötülerin ≥ %95'i). Sert ama hakaretsiz şikâyet ("berbat ürün") kötü sayılmaz. Backend yayındaki
   yorumu incelemeye (IN_REVIEW, sebep `AI_OFFENSIVE`) çeker; silme ya da ret yok, admin onayladığı sürüm yeniden
   çekilmez. Kelime listesi ilk kontrol olarak kalır; listenin durdurduğu yorum admin onaylayana kadar analiz edilmez.
   Eğitim: `ai-egitim/kod/kufur/` (veri: OffensEval-TR 2020, CC-BY 2.0, Çöltekin LREC 2020; ürün yorumları;
-  sentetik ve elle yazılmış zor örnekler). Alanlar isteğe bağlıdır: eski servis sürümünün sonucu da okunur.
+  sentetik ve elle yazılmış zor örnekler; v2: `hazirla2.py` ile Yorumsepeti yorumları, CC BY-SA 4.0). v1 → v2 (2026-12-28): 5.000 temiz
+  yemek yorumunda yanlış alarm 99 → 20, 50 küfürlü sınav yorumunda yakalama 46 → 44. Alanlar isteğe bağlıdır: eski servis sürümünün sonucu da okunur.
   Sınav (eşik 0.148): canlı 300 test yorumu %92 yakalama / %0 yanlış alarm; görülmemiş 5000 temiz yorum %0.22
   yanlış alarm; elle yazılmış zor set %82 yakalama / %4 yanlış alarm (zayıf: nefret söylemi, örtük cinsel ima).
   Eşik, eğitimle aynı şablonlardan üretilen sentetik valid'den seçildi: iyimser olabilir. Canlıda ilk haftalarda
@@ -287,13 +290,18 @@ Bu bölümün kodunu Claude yazdı (sahibin kararı, 2026-12-04): `app/messages.
 
 ## Soru denetimi (v1)
 
-- Komut `QuestionCheckRequested` (`commands.question.check`, analiz kuyruğuna gelir) `{questionId, text, expiresAt}`;
-  olay `QuestionChecked` (`review.question.checked`) `{questionId, offensiveScore, offensive, modelVersion}`. Olayda
-  soru metni yoktur. Şemalar `contract/analysis/question-*.v1.schema.json`.
-- Yalnız küfür modeli (`kufur-berturk-v1`, yorumla aynı eşik) çalışır. Model hatası ya da süresi geçmiş komut → yanıt
-  yok, ack; backend 6 saat sonra yeniden sorar.
-- Backend yalnız bekleyen soruları sorar; servis hazır değilken sormaz. `offensive: true` gelirse soruya AI_OFFENSIVE
-  etiketi eklenir; soru reddedilmez, kararı admin verir. Ağır küfür zaten kelime filtresinde (backend) reddedilir.
+- Komut `QuestionCheckRequested` (`commands.question.check`, analiz kuyruğuna gelir)
+  `{questionId, text, productName?, expiresAt}`; olay `QuestionChecked` (`review.question.checked`)
+  `{questionId, offensiveScore, offensive, topics, modelVersion}`. Olayda soru metni yoktur. Şemalar
+  `contract/analysis/question-*.v1.schema.json`.
+- Küfür modeli (`kufur-berturk-v2`, yorumla aynı eşik) ve konu modeli (`konu-berturk-v9`, yorumla aynı konular ve
+  eşikler; ürün adı varsa çift olarak) çalışır. `modelVersion` = `kufur-v2+konu-v9`. Model hatası ya da süresi geçmiş
+  komut → yanıt yok, ack; backend 6 saat sonra yeniden sorar.
+- Backend bekleyen sorular için küfür puanını, bekleyen ve yayındaki sorular için konuları ister (konuları
+  `review-ai.questions.expected-model` sürümünden gelmemiş her soru; eski sorular ve model değişimi kendiliğinden
+  yakalanır). `offensive: true` gelirse bekleyen soruya AI_OFFENSIVE etiketi eklenir; soru reddedilmez, kararı admin
+  verir. Konular `product_question_topics`'e yazılır (sahip isteği 2026-12-24); mağazada cevaplanmış sorular konuya
+  göre süzülür (`GET /api/products/{id}/questions/topics`, `?topic=`), ürünün türüne uymayan konu süzgeçte görünmez.
 - Soru metni loglanmaz. Testler: `python -m unittest tests.test_question_check`, backend'de `QuestionCheck*Test`.
 
 ## Özet yazarı: OpenRouter ya da Claude (geçici)

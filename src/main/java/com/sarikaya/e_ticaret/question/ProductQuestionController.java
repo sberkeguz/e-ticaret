@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -40,8 +41,16 @@ public class ProductQuestionController {
     @GetMapping("/api/products/{productId}/questions")
     public QuestionPage list(@PathVariable long productId, @AuthenticationPrincipal User viewer,
                              @RequestParam(required = false) Integer page,
-                             @RequestParam(required = false) Integer size) {
-        return questions.list(productId, viewer, page, size);
+                             @RequestParam(required = false) Integer size,
+                             @RequestParam(required = false) Long topic) {
+        return questions.list(productId, viewer, page, size, topic);
+    }
+
+    /** Konu süzgeci: ürünün cevaplanmış sorularında geçen konular ve soru sayıları. */
+    @GetMapping("/api/products/{productId}/questions/topics")
+    public List<ProductQuestionService.QuestionTopicCount> topics(@PathVariable long productId,
+                                                                  @AuthenticationPrincipal User viewer) {
+        return questions.topics(productId, viewer);
     }
 
     /** Sıra: metin denetimi, ürün görünürlüğü (404), sonra hız sınırı; reddedilen istek sayaçtan düşmez. */

@@ -50,6 +50,14 @@
         "expiresAt": {
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "productName": {
+          "description": "İsteğe bağlı ürün adı: konu modeli (konu-berturk-v9) (ürün adı, metin) çiftiyle çalışır. Yoksa ya da null ise ürünsüz çift kullanılır.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 150
         }
       }
     }

@@ -7,6 +7,9 @@
     "questionId": 7,
     "offensiveScore": 0.004,
     "offensive": false,
-    "modelVersion": "kufur-v1"
+    "modelVersion": "kufur-v2+konu-v9",
+    "topics": [
+      "BED"
+    ]
   }
 }

@@ -11,10 +11,13 @@ Modeller MODEL_DIR altında (eğitim: ai-egitim/kod/*.py):
                       tüm yorumlarda kuyruk ~%1.8 büyür.
   celiski-berturk-v7  2 sınıf, girdi çifti ("{y} yıldız", metin); P(çelişki) = mismatchScore,
                       MISMATCH_THRESHOLD ile karşılaştırılır.
-  kufur-berturk-v1    2 sınıf (0 temiz, 1 kötü: küfür, hakaret, nefret, tehdit, cinsel); softmax[1] = offensiveScore,
+  kufur-berturk-v2    2 sınıf (0 temiz, 1 kötü: küfür, hakaret, nefret, tehdit, cinsel); softmax[1] = offensiveScore,
                       eşik sonuc.json "esik" (valid'de kötülerin >= %95'i). Yıldızdan bağımsız, yalnız metin.
-  konu-berturk-v6     çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
-                      sıra ve konu başına eşik sonuc.json "konular" / "esik"
+  konu-berturk-v9     çok etiketli, 43 konu (7 seyrek/zayıf konu benzerine katıldı: sonuc.json "birlestirme");
+                      sıra ve konu başına eşik sonuc.json "konular" / "esik". Girdi çifti (ürün adı, metin); ürün adı
+                      yoksa boş dize (eğitimde ürün adları yer yer boş bırakıldı). Eğitim: ai-egitim set3 "V9b" (v7 verisi +
+                      ürüne göre anlamı değişen yorumlar + yemek siparişi yorumları = 27.293; sahip isteği 2026-12-28). Eski 1936 yorumluk testte
+                      mikro F1 0.806 (v7 0.801), aynı söz / farklı ürün testinde 81/99 (v7 66/99). Ürün sorularında da konu verir.
 Hepsi aynı temel modelden (dbmdz/bert-base-turkish-cased): sözlük ortak.
 Kuyruk eşikleri: valid+test (4000 yorum, 128 çelişki) üzerinde yakalama >= %95 olan en küçük kuyruk
 (ai-egitim/kod/gece2/esik_son.py): kuyruk %8.4, yakalama %95.3. Aynı seçim yarı-yarı bölmede
@@ -34,10 +37,11 @@ log = logging.getLogger(__name__)
 MAX_LEN = 160  # eğitimle aynı
 SENTIMENT = "duygu-berturk-v2b"
 MISMATCH = ("celiski-berturk-v7",)
-TOPIC = "konu-berturk-v6"
-OFFENSIVE = "kufur-berturk-v1"
+TOPIC = "konu-berturk-v9"
+OFFENSIVE = "kufur-berturk-v2"
 NAMES = (SENTIMENT, *MISMATCH, TOPIC, OFFENSIVE)
-VERSION = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1"
+VERSION = "duygu-v2b-3y+celiski-v7+konu-v9+kufur-v2"
+QUESTION_VERSION = "kufur-v2+konu-v9"  # soru denetimi: küfür + konu
 MISMATCH_THRESHOLD = 0.65
 SENTIMENT_THRESHOLD = 0.35
 THREE_STAR_NEGATIVE = 0.95
@@ -71,6 +75,7 @@ class Models:
         if len(self.topic_codes) != self.topic.config.num_labels:
             raise ValueError("konu modeli etiket sayısı sonuc.json ile uyuşmuyor")
         self.version = VERSION
+        self.question_version = QUESTION_VERSION
         log.info("modeller yüklendi (konu sayısı %d, çelişki eşiği %.2f)", len(self.topic_codes),
                  self.mismatch_threshold)
 
@@ -86,8 +91,18 @@ class Models:
         return self.tok(prefixes, texts, truncation="only_second", max_length=MAX_LEN, padding=True,
                         return_tensors="pt")
 
-    def analyze(self, rating, text):
-        """Tek yorum. Dönen alanlar ReviewAnalyzed.data ile aynı adlardadır (reviewId/inputHash/modelVersion hariç)."""
+    def _topic_enc(self, texts, product=None):
+        """Konu modeli girdisi: (ürün adı, metin) çifti; ürün adı yoksa boş dize (eğitimle aynı)."""
+        return self._enc(texts, [product or ""] * len(texts))
+
+    def topics(self, text, product=None):
+        """Metnin konu kodları (eşiği geçenler, sonuc.json sırasıyla)."""
+        probs = self.topic(**self._topic_enc([text], product)).logits.sigmoid()[0].tolist()
+        return [c for c, p, e in zip(self.topic_codes, probs, self.topic_thresholds) if p >= e]
+
+    def analyze(self, rating, text, product=None):
+        """Tek yorum. Dönen alanlar ReviewAnalyzed.data ile aynı adlardadır (reviewId/inputHash/modelVersion hariç).
+        product: ürün adı (konu modeli için; yoksa None)."""
         pair = self._enc([text], [f"{rating} yıldız"])
         mismatch_score = sum(float(m(**pair).logits.softmax(-1)[0, 1]) for m in self.mismatch) / len(self.mismatch)
         plain = self._enc([text])
@@ -98,8 +113,7 @@ class Models:
         else:
             opposite = positive if rating <= 2 else float(p[0])  # karışık (p[2]) hiçbir yöne sayılmaz
             sentiment_mismatch = opposite >= self.sentiment_threshold
-        probs = self.topic(**plain).logits.sigmoid()[0].tolist()
-        topics = [c for c, p, e in zip(self.topic_codes, probs, self.topic_thresholds) if p >= e]
+        topics = self.topics(text, product)
         offensive = float(self.offensive(**plain).logits.softmax(-1)[0, 1])
         return {"sentimentPositive": round(positive, 6),
                 "sentimentMismatch": bool(sentiment_mismatch),
@@ -127,7 +141,7 @@ class Models:
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         out = []
         for i in range(0, len(order), batch):
-            e = self._enc([texts[j] for j in order[i:i + batch]])
+            e = self._topic_enc([texts[j] for j in order[i:i + batch]])  # ürünsüz çift
             h = base(**e).last_hidden_state
             m = e["attention_mask"].unsqueeze(-1).to(h.dtype)
             v = (h * m).sum(1) / m.sum(1).clamp(min=1)

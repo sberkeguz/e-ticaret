@@ -53,6 +53,15 @@ class RealModelTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(self.m.analyze(2, text)["offensive"])
 
+    def test_topics_with_and_without_product_name(self):
+        # Konu modeli v8: (ürün adı, metin) çifti; ürün adı yoksa da çalışır. Yorum ve soru aynı yolu kullanır.
+        for product, text, code in (("Erkek Basic Pamuklu Tişört", "Kalıbı dar, bir beden büyük alın", "BED"),
+                                    (None, "Kargo çok hızlı geldi, paketleme özenliydi", "KRG"),
+                                    ("Samsung Galaxy A55 Akıllı Telefon", "Bataryası kaç saat dayanıyor?", "PIL")):
+            with self.subTest(text=text):
+                self.assertIn(code, self.m.topics(text, product))
+                self.assertEqual(self.m.analyze(5, text, product)["topics"], self.m.topics(text, product))
+
     def test_question_offensive_score_matches_analysis(self):
         # Ürün sorusu yolu (yalnız küfür modeli) yorum analizindeki puanla aynı sonucu verir.
         for text, bad in (("Bu ürün kaç gramdır, kutusunda ne var?", False),

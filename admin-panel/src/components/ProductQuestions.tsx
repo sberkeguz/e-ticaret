@@ -1,16 +1,21 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import {
-    QUESTION_MAX, QUESTION_MIN, type QuestionPage, askQuestion, fetchQuestions, formatDate, questionLength,
+    QUESTION_MAX, QUESTION_MIN, type QuestionPage, askQuestion, fetchQuestionTopics, fetchQuestions, formatDate,
+    questionLength,
 } from "../questions";
+import ReviewTopicChips from "./reviews/ReviewTopicChips";
 import "../reviews.css";
 
 /**
  * Ürün sayfasındaki "Soru & Cevap" bölümü. Herkes (misafir dahil) soru sorabilir; soru admin cevaplayınca
- * görünür. Giriş yapmış kullanıcı kendi bekleyen sorularını görür.
+ * görünür. Giriş yapmış kullanıcı kendi bekleyen sorularını görür. Cevaplanmış sorular konuya göre süzülebilir
+ * (konuları yapay zekâ verir, yorumlarla aynı konu listesi).
  */
 export default function ProductQuestions({ productId }: { productId: number }) {
     const titleId = useId();
     const [page, setPage] = useState(0);
+    const [topic, setTopic] = useState<number | null>(null);
+    const chooseTopic = useCallback((value: number | null) => { setTopic(value); setPage(0); }, []);
     const [data, setData] = useState<QuestionPage | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [text, setText] = useState("");
@@ -23,13 +28,13 @@ export default function ProductQuestions({ productId }: { productId: number }) {
 
     useEffect(() => {
         let active = true;
-        void fetchQuestions(productId, page).then((result) => {
+        void fetchQuestions(productId, page, topic).then((result) => {
             if (!active) return;
             if (result.ok) { setData(result.data); setLoadError(null); }
             else setLoadError(result.message);
         });
         return () => { active = false; };
-    }, [productId, page, reloadKey]);
+    }, [productId, page, topic, reloadKey]);
 
     async function submit(event: FormEvent) {
         event.preventDefault();
@@ -97,8 +102,12 @@ export default function ProductQuestions({ productId }: { productId: number }) {
                 </div>
             )}
 
+            <ReviewTopicChips productId={productId} topic={topic} onTopic={chooseTopic} load={fetchQuestionTopics} />
+
             {data && data.total === 0 && !loadError && (
-                <p className="section-caption">Bu ürün için henüz cevaplanmış soru yok. İlk soruyu siz sorun.</p>
+                <p className="section-caption">
+                    {topic ? "Bu konuda cevaplanmış soru yok." : "Bu ürün için henüz cevaplanmış soru yok. İlk soruyu siz sorun."}
+                </p>
             )}
 
             {data && data.items.length > 0 && (

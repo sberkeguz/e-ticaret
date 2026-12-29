@@ -27,12 +27,13 @@ def analyze_cmd(**over):
 
 
 class FakeModels:
-    version = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1"
+    version = "duygu-v2b-3y+celiski-v7+konu-v9+kufur-v2"
 
     def __init__(self, fail=False):
-        self.fail = fail
+        self.fail, self.products = fail, []
 
-    def analyze(self, rating, text):
+    def analyze(self, rating, text, product=None):
+        self.products.append(product)
         if self.fail:
             raise RuntimeError("x")
         return {"sentimentPositive": 0.2, "sentimentMismatch": rating >= 4,
@@ -65,6 +66,12 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual((key, ev["type"], ev["data"]["reason"]), ("review.analysis.failed", "ReviewAnalysisFailed",
                                                                   "model_error"))
 
+    def test_product_name_goes_to_model(self):
+        models = FakeModels()
+        run(analyze_cmd(productName="Erkek Tişört"), models)
+        run(analyze_cmd(), models)  # eski backend ürün adı göndermez
+        self.assertEqual(models.products, ["Erkek Tişört", None])
+
     def test_expired_command_gets_no_reply(self):
         self.assertEqual(run(analyze_cmd(expiresAt=later(-1))), [])
 
@@ -72,7 +79,7 @@ class AnalyzeTest(unittest.TestCase):
         bad = [analyze_cmd(rating=6), analyze_cmd(rating=True), analyze_cmd(inputHash=HASH + "\n"),
                analyze_cmd(text=""), analyze_cmd(reviewId=0), analyze_cmd(expiresAt="dün"),
                {**analyze_cmd(), "version": 2}, {**analyze_cmd(), "messageId": MID.upper()},
-               {**analyze_cmd(), "type": "Other"}]
+               {**analyze_cmd(), "type": "Other"}, analyze_cmd(productName=3), analyze_cmd(productName="x" * 151)]
         for cmd in bad:
             with self.subTest(cmd=cmd["data"] if cmd.get("type") == m.ANALYZE_TYPE else cmd.get("type")):
                 with self.assertRaises(m.InvalidCommand):

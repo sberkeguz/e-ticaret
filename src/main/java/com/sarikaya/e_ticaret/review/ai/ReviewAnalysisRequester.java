@@ -43,14 +43,16 @@ public class ReviewAnalysisRequester {
     private static final long CONFIRM_TIMEOUT_MS = 5_000;
 
     private static final String DUE_SQL = """
-            SELECT id, product_id, rating, body, md5(rating || ':' || body) AS input
-              FROM product_reviews
-             WHERE status = 'PUBLISHED' AND body IS NOT NULL
-               AND (analysis_input IS DISTINCT FROM md5(rating || ':' || body) OR analysis_rerun_since IS NOT NULL)
-               AND (analysis_requested_input IS DISTINCT FROM md5(rating || ':' || body)
-                    OR analysis_requested_at <= now() - make_interval(secs => :timeout)
-                    OR analysis_requested_at < analysis_rerun_since)
-             ORDER BY id
+            SELECT r.id, r.product_id, r.rating, r.body, md5(r.rating || ':' || r.body) AS input,
+                   left(p.name, 150) AS product_name
+              FROM product_reviews r
+              JOIN products p ON p.id = r.product_id
+             WHERE r.status = 'PUBLISHED' AND r.body IS NOT NULL
+               AND (r.analysis_input IS DISTINCT FROM md5(r.rating || ':' || r.body) OR r.analysis_rerun_since IS NOT NULL)
+               AND (r.analysis_requested_input IS DISTINCT FROM md5(r.rating || ':' || r.body)
+                    OR r.analysis_requested_at <= now() - make_interval(secs => :timeout)
+                    OR r.analysis_requested_at < r.analysis_rerun_since)
+             ORDER BY r.id
              LIMIT :batch""";
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -72,12 +74,12 @@ public class ReviewAnalysisRequester {
         try {
             List<Due> due = jdbc.query(DUE_SQL, new MapSqlParameterSource("timeout", timeout.toSeconds())
                     .addValue("batch", BATCH), (rs, i) -> new Due(rs.getLong("id"), rs.getLong("product_id"),
-                    rs.getInt("rating"), rs.getString("body"), rs.getString("input")));
+                    rs.getInt("rating"), rs.getString("body"), rs.getString("input"), rs.getString("product_name")));
             for (Due d : due) {
                 Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
                 ReviewAnalysisRequested.Analyze command = ReviewAnalysisRequested.Analyze.of(
                         UUID.randomUUID().toString(), now, new ReviewAnalysisRequested.Analyze.Data(
-                                d.id, d.productId, d.input, d.rating, d.body,
+                                d.id, d.productId, d.input, d.rating, d.body, d.productName,
                                 ReviewSummaryRequested.time(now.plus(timeout))));
                 try {
                     publish(command, ReviewAiTopology.ANALYSIS_REQUEST_ROUTING_KEY, command.messageId(), command.type());
@@ -149,6 +151,6 @@ public class ReviewAnalysisRequester {
                 new Message(json.writeValueAsBytes(command), properties), CONFIRM_TIMEOUT_MS);
     }
 
-    private record Due(long id, long productId, int rating, String body, String input) {
+    private record Due(long id, long productId, int rating, String body, String input, String productName) {
     }
 }

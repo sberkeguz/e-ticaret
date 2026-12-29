@@ -233,6 +233,12 @@ public class ReviewAiAdmin {
                 INSERT INTO product_review_topics (review_id, topic_id, source)
                 SELECT review_id, :target, source FROM product_review_topics WHERE topic_id = :source
                 ON CONFLICT DO NOTHING""", p);
+        // Soru konuları da hedefe geçer (yoksa birleştirilen konunun soruları süzgeçten düşer). Eski satır kalır,
+        // yorumlardaki gibi; kapalı konu zaten süzgeçte görünmez.
+        jdbc.update("""
+                INSERT INTO product_question_topics (question_id, topic_id)
+                SELECT question_id, :target FROM product_question_topics WHERE topic_id = :source
+                ON CONFLICT DO NOTHING""", p);
         // Daha önce source'a birleştirilmiş konular da target'a yönelir.
         jdbc.update("UPDATE review_topics SET merged_into = :target, updated_at = now() WHERE merged_into = :source", p);
         setStatus(sourceId, "CLOSED", targetId);

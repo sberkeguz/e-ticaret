@@ -48,8 +48,12 @@ class ReviewAnalysisContractFilesTest {
     void backendinKomutlariSemayaUyar() {
         var analyze = ReviewAnalysisRequested.Analyze.of(COMMAND_ID, Instant.parse("2026-12-05T10:15:30.123Z"),
                 new ReviewAnalysisRequested.Analyze.Data(42, 16, "5d41402abc4b2a76b9719d911017c592", 5, "Kumaşı ince.",
-                        "2026-12-05T16:15:30.123Z"));
+                        "Erkek Basic Pamuklu Tişört", "2026-12-05T16:15:30.123Z"));
         assertEquals(List.of(), JsonSchemaSubset.validate(schema("review-analysis-requested"), JSON.valueToTree(analyze)));
+        var noName = ReviewAnalysisRequested.Analyze.of(COMMAND_ID, Instant.parse("2026-12-05T10:15:30.123Z"),
+                new ReviewAnalysisRequested.Analyze.Data(42, 16, "5d41402abc4b2a76b9719d911017c592", 5, "Kumaşı ince.",
+                        null, "2026-12-05T16:15:30.123Z"));
+        assertEquals(List.of(), JsonSchemaSubset.validate(schema("review-analysis-requested"), JSON.valueToTree(noName)));
         var discover = ReviewAnalysisRequested.Discover.of(COMMAND_ID, Instant.parse("2026-12-05T10:15:30.123Z"),
                 new ReviewAnalysisRequested.Discover.Data(50, List.of("Kalite"), List.of(
                         new ReviewAnalysisRequested.Discover.Review(1, null, "a"),
@@ -72,12 +76,14 @@ class ReviewAnalysisContractFilesTest {
     @Test
     void soruDenetimiKomutuSemayaUyarVeOrnekOlayiBackendOkur() throws Exception {
         var command = QuestionCheckRequested.of(COMMAND_ID, Instant.parse("2026-12-16T03:15:30.123Z"),
-                new QuestionCheckRequested.Data(7, "Bu ürün kaç gramdır, paketi büyük mü?", "2026-12-16T09:15:30.123Z"));
+                new QuestionCheckRequested.Data(7, "Bu ürün kaç gramdır, paketi büyük mü?", "Erkek Basic Pamuklu Tişört",
+                        "2026-12-16T09:15:30.123Z"));
         assertEquals(List.of(), JsonSchemaSubset.validate(schema("question-check-requested"), JSON.valueToTree(command)));
         byte[] body = java.nio.file.Files.readAllBytes(DIR.resolve("examples/question-checked.v1.json"));
         var event = QuestionCheckEvents.parse(JSON, body, ReviewAiTopology.QUESTION_CHECKED_ROUTING_KEY, null, null);
         assertEquals(7, event.questionId());
         assertFalse(event.offensive());
+        assertEquals(List.of("BED"), event.topics());
     }
 
     @Test

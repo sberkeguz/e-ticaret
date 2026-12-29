@@ -50,7 +50,7 @@ class ReviewAnalysisIntegrationTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
     /** application.properties review-ai.analysis.expected-model varsayılanı. */
-    private static final String EXPECTED_MODEL = "duygu-v2b-3y+celiski-v7+konu-v6+kufur-v1";
+    private static final String EXPECTED_MODEL = "duygu-v2b-3y+celiski-v7+konu-v9+kufur-v2";
     private ReviewTestData data;
     private ReviewApiClient api;
     private long product;
@@ -77,6 +77,7 @@ class ReviewAnalysisIntegrationTest {
         data.cleanup();
         jdbc.update("UPDATE review_topics SET merged_into = NULL WHERE code LIKE 'T-%' OR code LIKE 'AI-%'");
         jdbc.update("DELETE FROM product_review_topics WHERE topic_id IN (SELECT id FROM review_topics WHERE code LIKE 'T-%' OR origin = 'AI')");
+        jdbc.update("DELETE FROM product_question_topics WHERE topic_id IN (SELECT id FROM review_topics WHERE code LIKE 'T-%' OR origin = 'AI')");
         jdbc.update("DELETE FROM review_topics WHERE code LIKE 'T-%' OR origin = 'AI'");
         topics.clear();
         codes.clear();
@@ -373,10 +374,19 @@ class ReviewAnalysisIntegrationTest {
         assertEquals(1, api.expect(api.get("/api/products/" + product + "/reviews/topics", null), 200).size());
         assertEquals(0, list("&topic=" + topics.get(1)).get("items").size());
 
-        // Birleştirme: konu 0'ın yorumları konu 2'ye geçer; model eski kodu artık konu 2'ye yazar.
+        // Birleştirme: konu 0'ın yorumları (ve soruları) konu 2'ye geçer; model eski kodu artık konu 2'ye yazar.
+        Long question = jdbc.queryForObject("""
+                INSERT INTO product_questions (product_id, asker_name, question, status, answer, answered_at)
+                VALUES (?, 'Misafir', 'Kargo kaç günde gelir?', 'PUBLISHED', 'İki günde.', now()) RETURNING id""",
+                Long.class, product);
+        jdbc.update("INSERT INTO product_question_topics (question_id, topic_id) VALUES (?, ?)", question, topics.get(0));
         api.expect(api.post("/api/admin/review-ai/topics/" + topics.get(0) + "/merge",
                 "{\"targetId\":" + topics.get(2) + "}", admin), 200);
         assertEquals(2, list("&topic=" + topics.get(2)).get("items").size());
+        JsonNode q = api.expect(api.get("/api/products/" + product + "/questions?topic=" + topics.get(2), null), 200);
+        assertEquals(1, q.get("items").size());
+        assertEquals(topics.get(2).longValue(),
+                api.expect(api.get("/api/products/" + product + "/questions/topics", null), 200).get(0).get("id").asLong());
         long c = review(5, "Kargo çok hızlıydı.");
         handler.handle(analyzed(c, false, false, List.of(codes.get(0))));
         assertEquals(3, list("&topic=" + topics.get(2)).get("items").size());

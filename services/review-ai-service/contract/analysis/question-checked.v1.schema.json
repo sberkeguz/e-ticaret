@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "analysis/question-checked.v1.schema.json",
   "title": "QuestionChecked v1",
-  "description": "Olay: review-ai-service -> backend. Routing key review.question.checked. Soru metni yoktur; yalnız puan ve karar.",
+  "description": "Olay: review-ai-service -> backend. Routing key review.question.checked. Soru metni yoktur; yalnız puan, karar ve konu kodları.",
   "type": "object",
   "required": [
     "messageId",
@@ -48,12 +48,21 @@
           "maximum": 1
         },
         "offensive": {
-          "description": "offensiveScore kufur-berturk-v1 eşiğini geçti mi. True ise backend AI_OFFENSIVE etiketi ekler; soru reddedilmez.",
+          "description": "offensiveScore kufur-berturk-v2 eşiğini geçti mi. True ise backend AI_OFFENSIVE etiketi ekler; soru reddedilmez.",
           "type": "boolean"
         },
         "modelVersion": {
           "type": "string",
           "pattern": "^[A-Za-z0-9._:+-]{1,100}$"
+        },
+        "topics": {
+          "description": "Sorunun konu kodları (konu modeli eşiğini geçenler, review_topics.code). İsteğe bağlı: eski servis sürümü göndermez (null da gönderilmemiş sayılır); boş liste konu yok demektir.",
+          "type": ["array", "null"],
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z0-9-]{1,40}$"
+          }
         }
       }
     }

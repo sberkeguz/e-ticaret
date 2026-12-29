@@ -35,6 +35,43 @@ test("misafir soru sorar: soru görünmez, teşekkür mesajı çıkar; yayındak
     expect(errors).toEqual([]);
 });
 
+test("cevaplanmış sorular konuya göre süzülür; konu yoksa süzgeç görünmez", async ({ page }) => {
+    const errors = trackConsoleErrors(page);
+    const state = newState({ guest: true });
+    const q = (id: number, question: string) => ({ id, question, askerName: "Misafir", askedAt: "2026-12-01T09:00:00Z",
+        answer: "Cevap " + id, answeredAt: "2026-12-02T09:00:00Z" });
+    state.questions.published = [q(1, "Kargo kaç günde gelir?"), q(2, "Hangi beden olmalı?"), q(3, "Kargo ücretli mi?")];
+    state.questions.topics = [{ id: 10, name: "Kargo/Teslimat", count: 2 }, { id: 20, name: "Beden/Kalıp", count: 1 }];
+    state.questions.topicsOf = { 1: [10], 2: [20], 3: [10] };
+    await mockBackend(page, state);
+
+    await page.goto("/product/1");
+    const chips = section(page).getByRole("list", { name: "Konuya göre süz" });
+    await expect(chips.getByRole("button", { name: "Tümü" })).toHaveAttribute("aria-pressed", "true");
+    await chips.getByRole("button", { name: /Beden\/Kalıp/ }).click();
+    await expect(section(page)).toContainText("Hangi beden olmalı?");
+    await expect(section(page)).not.toContainText("Kargo kaç günde gelir?");
+    await chips.getByRole("button", { name: /Kargo\/Teslimat/ }).click();
+    await expect(section(page)).toContainText("Kargo kaç günde gelir?");
+    await expect(section(page)).toContainText("Kargo ücretli mi?");
+    await expect(section(page)).not.toContainText("Hangi beden olmalı?");
+    await chips.getByRole("button", { name: "Tümü" }).click();
+    await expect(section(page)).toContainText("Hangi beden olmalı?");
+    // İlk yükleme geliştirme modunda iki kez olabilir; seçimler sırayla gider, "Tümü" süzgeci kaldırır.
+    expect(state.questions.topicRequests.filter((t) => t !== null)).toEqual([20, 10]);
+    expect(state.questions.topicRequests.at(-1)).toBeNull();
+    expect(state.unknown).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test("konusu olmayan üründe soru konu süzgeci görünmez", async ({ page }) => {
+    const state = newState({ guest: true });
+    await mockBackend(page, state);
+    await page.goto("/product/1");
+    await expect(section(page)).toContainText("henüz cevaplanmış soru yok");
+    await expect(section(page).getByRole("list", { name: "Konuya göre süz" })).toHaveCount(0);
+});
+
 test("çok fazla soru: hız sınırı mesajı gösterilir", async ({ page }) => {
     const state = newState({ guest: true });
     state.questions.nextAskError = { status: 429, code: "RATE_LIMITED" };

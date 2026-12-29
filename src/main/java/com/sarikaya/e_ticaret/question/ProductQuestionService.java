@@ -7,6 +7,7 @@ import com.sarikaya.e_ticaret.review.ReviewException;
 import com.sarikaya.e_ticaret.review.entity.NameDisplay;
 import com.sarikaya.e_ticaret.review.filter.TextNormalizer;
 import com.sarikaya.e_ticaret.review.service.DisplayNames;
+import com.sarikaya.e_ticaret.review.service.ProductTypes;
 import com.sarikaya.e_ticaret.review.service.ReviewProducts;
 import com.sarikaya.e_ticaret.shipment.messaging.SafeText;
 import com.sarikaya.e_ticaret.user.entity.User;
@@ -47,11 +48,14 @@ public class ProductQuestionService {
     private final NamedParameterJdbcTemplate jdbc;
     private final ReviewProducts products;
     private final AdminAudit audit;
+    private final ProductTypes productTypes;
 
-    public ProductQuestionService(NamedParameterJdbcTemplate jdbc, ReviewProducts products, AdminAudit audit) {
+    public ProductQuestionService(NamedParameterJdbcTemplate jdbc, ReviewProducts products, AdminAudit audit,
+                                  ProductTypes productTypes) {
         this.jdbc = jdbc;
         this.products = products;
         this.audit = audit;
+        this.productTypes = productTypes;
     }
 
     // ---- mağaza ----
@@ -80,6 +84,10 @@ public class ProductQuestionService {
     }
 
     public record QuestionPage(List<PublicQuestion> items, long total, int page, int size, List<OwnQuestion> mine) {
+    }
+
+    /** Konu süzgecinin bir seçeneği: ürünün yayındaki sorularında geçen açık konu ve soru sayısı. */
+    public record QuestionTopicCount(long id, String name, int count) {
     }
 
     public record Asked(long id, String status) {
@@ -124,19 +132,24 @@ public class ProductQuestionService {
     }
 
     @Transactional(readOnly = true)
-    public QuestionPage list(long productId, User viewer, Integer page, Integer size) {
+    public QuestionPage list(long productId, User viewer, Integer page, Integer size, Long topic) {
         products.requireVisible(productId, isAdmin(viewer));
         int p = page == null || page < 0 ? 0 : page;
         int s = size == null || size < 1 ? 10 : Math.min(size, MAX_PAGE_SIZE);
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("product", productId).addValue("limit", s).addValue("offset", (long) p * s);
-        Long total = jdbc.queryForObject(
-                "SELECT count(*) FROM product_questions WHERE product_id = :product AND status = 'PUBLISHED'",
-                params, Long.class);
-        List<PublicQuestion> items = jdbc.query("""
-                SELECT id, question, asker_name, created_at, answer, answered_at FROM product_questions
-                 WHERE product_id = :product AND status = 'PUBLISHED'
-                 ORDER BY answered_at DESC, id DESC LIMIT :limit OFFSET :offset""", params,
+                .addValue("product", productId).addValue("limit", s).addValue("offset", (long) p * s)
+                .addValue("topic", topic);
+        // Konu süzgeci: yalnız açık konu; kapalı ya da önerilmiş konu boş liste verir.
+        String where = """
+                 WHERE q.product_id = :product AND q.status = 'PUBLISHED'
+                   AND (CAST(:topic AS BIGINT) IS NULL
+                        OR EXISTS (SELECT 1 FROM product_question_topics qt
+                                     JOIN review_topics t ON t.id = qt.topic_id
+                                    WHERE qt.question_id = q.id AND qt.topic_id = :topic AND t.status = 'ACTIVE'))""";
+        Long total = jdbc.queryForObject("SELECT count(*) FROM product_questions q " + where, params, Long.class);
+        List<PublicQuestion> items = jdbc.query(
+                "SELECT q.id, q.question, q.asker_name, q.created_at, q.answer, q.answered_at FROM product_questions q "
+                + where + " ORDER BY q.answered_at DESC, q.id DESC LIMIT :limit OFFSET :offset", params,
                 (rs, i) -> new PublicQuestion(rs.getLong("id"), rs.getString("question"), rs.getString("asker_name"),
                         instant(rs.getObject("created_at", OffsetDateTime.class)), rs.getString("answer"),
                         instant(rs.getObject("answered_at", OffsetDateTime.class))));
@@ -148,6 +161,28 @@ public class ProductQuestionService {
                 (rs, i) -> new OwnQuestion(rs.getLong("id"), rs.getString("question"),
                         instant(rs.getObject("created_at", OffsetDateTime.class)), rs.getString("status")));
         return new QuestionPage(items, total == null ? 0 : total, p, s, mine);
+    }
+
+    /**
+     * Ürünün yayındaki sorularında geçen açık konular, çoktan aza (mağaza süzgeci). Yorum süzgecindeki gibi ürünün
+     * türüne uymayan konu (ör. telefonda "Lezzet") gösterilmez; soru yerinde kalır.
+     */
+    @Transactional(readOnly = true)
+    public List<QuestionTopicCount> topics(long productId, User viewer) {
+        products.requireVisible(productId, isAdmin(viewer));
+        Set<String> types = productTypes.ofProduct(productId);
+        return jdbc.query("""
+                SELECT t.id, t.name, t.product_types, count(*) AS question_count
+                  FROM product_question_topics qt
+                  JOIN review_topics t ON t.id = qt.topic_id AND t.status = 'ACTIVE'
+                  JOIN product_questions q ON q.id = qt.question_id
+                 WHERE q.product_id = :productId AND q.status = 'PUBLISHED'
+                 GROUP BY t.id, t.name, t.product_types
+                 ORDER BY question_count DESC, t.name""", new MapSqlParameterSource("productId", productId),
+                (rs, i) -> ProductTypes.fits(types, rs.getString("product_types"))
+                        ? new QuestionTopicCount(rs.getLong("id"), rs.getString("name"), rs.getInt("question_count"))
+                        : null)
+                .stream().filter(java.util.Objects::nonNull).toList();
     }
 
     // ---- admin ----

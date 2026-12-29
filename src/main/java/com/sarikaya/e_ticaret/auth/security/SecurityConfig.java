@@ -103,7 +103,7 @@ public class SecurityConfig {
                                 "/api/products/*/reviews/topics").permitAll()
                         // Soru-cevap: yayındaki sorular herkese açık; soru sormak da misafire açık (sahip kararı
                         // 2026-12-15). Soru admin cevaplayana kadar görünmez; hız sınırı ProductQuestionRateLimiter.
-                        .requestMatchers(HttpMethod.GET, "/api/products/*/questions").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/products/*/questions", "/api/products/*/questions/topics").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/products/*/questions").permitAll()
                         // Misafir alışverişi: girişsiz ödeme; sipariş gizli takip anahtarıyla açılır
                         // (GuestCheckoutController). Kötüye kullanım sınırı GuestCheckoutGuard'da.
